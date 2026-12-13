@@ -23,7 +23,7 @@ jobs:
         run: npm install --legacy-peer-deps
 
       - name: Run build
-        run: npm run build --if-present
+        run: npm run build --if-present -- --debug
 
       - name: Run tests
         run: npm test --if-present
