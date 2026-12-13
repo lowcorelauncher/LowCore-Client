@@ -22,9 +22,6 @@ jobs:
       - name: Install dependencies
         run: npm install --legacy-peer-deps
 
-      - name: Generate TanStack route tree
-        run: npx tsr generate
-
       - name: Run build
         run: npm run build --if-present
 
