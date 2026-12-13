@@ -8,7 +8,7 @@ A lightweight, bloat-free Minecraft launcher built for low-end PCs and laptops.
 - Open source
 - Available for **Windows** and **Linux**
 
-**Website:** https://lowcore.vercel.app
+**Website:** https://lowcoremc.com
 <img width="1657" height="948" alt="image" src="https://github.com/user-attachments/assets/a06b9407-7699-47b0-a70b-6744202b8241" />
 
 
@@ -27,7 +27,7 @@ Get the latest version from the [website](https://lowcoremc.com) or the [Release
 
 ## Install on Windows
 
-1. Go to https://lowcore.vercel.app and click **Download for Windows (.exe)**.
+1. Go to https://lowcoremc.com and click **Download for Windows (.exe)**.
 2. Run the downloaded `LowCoreLauncherSetup.exe`.
 3. If Windows shows **"Windows protected your PC"**, click **More info**, then **Run anyway**.
 4. In the setup wizard:
