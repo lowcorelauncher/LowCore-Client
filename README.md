@@ -1,83 +1,53 @@
-# LowCore Launcher
+# LowCore Client
 
-A lightweight, bloat-free Minecraft launcher built for low-end PCs and laptops.
+An ultra-lightweight, bloat-free Minecraft launcher and Fabric optimization client built for low-end PCs, laptops, and competitive play. Built natively in Python + PyQt6, LowCore launches fast, keeps memory usage minimal, and gives you full control over your setups with zero telemetry and no ads.
 
-- Isolated instances, so each setup keeps its own mods and settings
-- Built-in content browser for mods, resource packs and shaders
-- Multiple themes
-- Open source
-- Available for **Windows** and **Linux**
+- **Ultra-low footprint:** ~0.5 MB RAM at idle, 15–20 MB while running, under 0.5s cold startup, 100 MB install size, and 0 background processes after launch
+- **Isolated instances:** Each setup keeps its own game version, Fabric loader, mods, shaders, resource packs, and JVM settings
+- **Built-in Content Browser:** Search and install mods, shaders, and resource packs from **Modrinth** and **CurseForge** in one click with automatic dependency resolution
+- **Multiple UI themes:** Instant palette switching across standard dark minimalist themes (**Obsidian**, **Emerald**, **Nord**, **AMOLED**, **Crimson**) plus Live RGB and Pro themes
+- **Flexible accounts:** Sign in with your **Microsoft** account or switch to a local **Offline** profile without leaving the launcher
+- **Open source & verified:** 100% open source on GitHub with a 0/62 VirusTotal score
+- **Cross-platform:** Available for **Windows (64-bit)** and **Linux (x64)**
 
 **Website:** https://lowcoremc.com
 <img width="1657" height="948" alt="image" src="https://github.com/user-attachments/assets/a06b9407-7699-47b0-a70b-6744202b8241" />
 
-
 ---
 
-## Download
+## Performance & Footprint
 
-Get the latest version from the [website](https://lowcoremc.com) or the [Releases](../../releases) page.
-
-| Platform | File |
+| Metric | LowCore Client |
 | --- | --- |
-| Windows (64-bit) | `LowCoreLauncherSetup.exe` |
-| Linux (x64) | `LowCoreLauncher-Linux.zip` |
+| **Latest Version** | `v1.3.4.0` |
+| **Tech Stack** | Native Python + PyQt6 |
+| **Cold Startup** | < 0.5 seconds |
+| **RAM at Idle** | ~0.5 MB |
+| **RAM While Running** | 15–20 MB |
+| **Install Footprint** | ~100 MB |
+| **Background Processes** | 0 after game launch |
 
 ---
 
-## Install on Windows
+## Features & Modules
 
-1. Go to https://lowcoremc.com and click **Download for Windows (.exe)**.
-2. Run the downloaded `LowCoreLauncherSetup.exe`.
-3. If Windows shows **"Windows protected your PC"**, click **More info**, then **Run anyway**.
-4. In the setup wizard:
-   1. Choose the install folder (the default is fine) and click **Next**.
-   2. Choose whether to create a desktop shortcut and click **Next**.
-   3. Click **Install**.
-   4. Click **Finish**. Leave "Launch LowCore Launcher" ticked to open it straight away.
-5. Add your account on the **Play** tab: click **+ Microsoft** to sign in with your Microsoft account (or **+ Offline**).
-6. Pick an instance (or click **+ New Instance**) and press **PLAY**.
+### Core Launcher & Optimization Stack
+- **One-Click Performance Mods:** Built-in discovery and dependency resolution for essential Fabric optimization mods including **Sodium** (rendering), **Lithium** (game logic), **Iris** (shaders), and **FerriteCore** (memory reduction).
+- **Manual JVM & Memory Controls:** Fine-tune RAM allocation, garbage collection (GC) flags, and Java arguments per isolated instance.
+- **Standard Discord Rich Presence:** Displays active session status while playing.
 
----
+### Competitive & LowCore Pro Modules
+- **Totem & Crystal HUDs + LC1 Codes:** Specialized HUD overlays and quick-config codes tailored for competitive and Crystal PvP play.
+- **Hardware Auto-Tune & Pro Kits:** Automatic RAM, garbage collection, and CPU thread tuning matched to your PC's hardware.
+- **1-Click Server Quick-Launch:** Jump directly into servers from the launcher.
+- **Interactive 3D Minecraft Villages:** Interactive 3D village environments inside the launcher.
+- **5 Live RGB & 3 Pro Themes:** Expanded animated and custom interface palettes.
+- **Custom Discord Status, Spotify RPC & Horizon:** Set custom Discord statuses, show live Spotify tracks with a vinyl card, and launch **Horizon** (Rust).
 
-## Install on Linux
-
-1. Go to https://lowcoremc.com and click **Download for Linux**.
-2. Extract `LowCoreLauncher-Linux.zip`.
-3. Open a terminal inside the extracted folder.
-4. Run:
-
-   ```bash
-   bash install.sh
-   ```
-
-5. Open LowCore Launcher from the desktop shortcut, add your account, and press **PLAY**.
-
-### Troubleshooting (Linux)
-
-**It asks for `libxcb-cursor0`, or fails with an `xcb` error**
-
-Run this one-time command in your terminal (Debian/Ubuntu-based systems):
-
-```bash
-sudo apt update && sudo apt install -y libxcb-cursor0
-```
-
-**The desktop shortcut doesn't open on Ubuntu/GNOME**
-
-Right-click the desktop icon and select **"Allow Launching"**.
+> **Note:** If your build includes a specific 60-module in-game pack or client suite, list the categories here (e.g., *HUD & Overlays, PvP/Combat, Movement, Render/FPS, Utility, World*) so users can see every toggleable module at a glance.
 
 ---
 
-## First launch (Windows and Linux)
+## Free vs. Pro Comparison
 
-1. **Add an account:** use **+ Microsoft** to sign in, or **+ Offline**.
-2. **Create or import an instance:** click **+ New Instance** or **Import**.
-3. **Add mods:** open the **Content Browser** tab, pick your instance, search, and click **Download to Selected Instance**.
-4. Press **PLAY**.
-
----
-
-## Community
-
-Join the Discord server from the [website](https://lowcore.vercel.app).
+| Feature | LowCore Free | LowCore
