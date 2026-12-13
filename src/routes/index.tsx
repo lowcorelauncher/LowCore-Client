@@ -1128,8 +1128,29 @@ function Download() {
           <h2 className="mt-3 font-display text-3xl font-bold text-foreground sm:text-4xl">Your next launch starts here.</h2>
           <p className="mt-4 leading-relaxed text-muted-foreground">Choose your system and download the latest release.</p>
         </div>
-        <div className="mt-8 flex justify-center">
+        <div className="mt-8 flex flex-col items-center">
           <PlatformDownloadButtons />
+          <p className="mt-3 max-w-md text-center text-xs leading-relaxed text-muted-foreground">
+            Free code signing on Windows is provided by{" "}
+            <a
+              href="https://signpath.io/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline transition-colors hover:text-foreground"
+            >
+              SignPath.io
+            </a>
+            , using a certificate by the{" "}
+            <a
+              href="https://signpath.org/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline transition-colors hover:text-foreground"
+            >
+              SignPath Foundation
+            </a>
+            .
+          </p>
         </div>
         <div className="mt-10 grid divide-y divide-border border-y border-border md:grid-cols-3 md:divide-x md:divide-y-0">
           {steps.map((step, index) => (
@@ -1153,6 +1174,27 @@ function Footer() {
           <div className="flex items-center gap-3"><Logo /><span className="font-mono text-[10px] text-muted-foreground">{SITE_VERSION}</span></div>
           <p className="mt-3 max-w-2xl text-xs leading-relaxed text-muted-foreground">
             Not an official Minecraft product. Not affiliated with, approved by, or associated with Mojang or Microsoft.
+          </p>
+          <p className="mt-1.5 max-w-2xl text-xs leading-relaxed text-muted-foreground">
+            Free code signing on Windows is provided by{" "}
+            <a
+              href="https://signpath.io/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline transition-colors hover:text-foreground"
+            >
+              SignPath.io
+            </a>
+            , using a certificate by the{" "}
+            <a
+              href="https://signpath.org/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline transition-colors hover:text-foreground"
+            >
+              SignPath Foundation
+            </a>
+            .
           </p>
         </div>
         <div className="flex items-center gap-4 text-sm">
@@ -1185,3 +1227,6 @@ function Index() {
     </div>
   );
 }
+```[cite: 3]
+
+Once you commit that and add the `## Code signing policy` section to `README.md`, let me know how you build `LowCoreClientSetup.exe` (PyInstaller + Inno Setup/NSIS or `.spec`/`.iss` files) so we can generate your `.github/workflows/build.yml` next.
