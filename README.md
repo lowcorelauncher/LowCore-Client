@@ -44,10 +44,36 @@ An ultra-lightweight, bloat-free Minecraft launcher and Fabric optimization clie
 - **5 Live RGB & 3 Pro Themes:** Expanded animated and custom interface palettes.
 - **Custom Discord Status, Spotify RPC & Horizon:** Set custom Discord statuses, show live Spotify tracks with a vinyl card, and launch **Horizon** (Rust).
 
-> **Note:** If your build includes a specific 60-module in-game pack or client suite, list the categories here (e.g., *HUD & Overlays, PvP/Combat, Movement, Render/FPS, Utility, World*) so users can see every toggleable module at a glance.
-
 ---
 
 ## Free vs. Pro Comparison
 
-| Feature | LowCore Free | LowCore
+| Feature | LowCore Free | LowCore Pro |
+| --- | --- | --- |
+| **Isolated Instances & Fabric Loader** | Included | Included |
+| **Modrinth & CurseForge Browser** | Included | Included |
+| **One-Click Performance Mods (Sodium, Lithium, Iris)** | Included | Included |
+| **Manual JVM & RAM Controls** | Included | Included |
+| **Standard Dark Themes (Obsidian, Emerald, Nord, AMOLED, Crimson)** | Included | Included |
+| **Microsoft & Offline Accounts** | Included | Included |
+| **Standard Discord Rich Presence** | Included | Included |
+| **Totem & Crystal HUDs + LC1 Codes** | — | Included |
+| **Hardware Auto-Tune & Pro Kits** | — | Included |
+| **1-Click Server Quick-Launch** | — | Included |
+| **Interactive 3D Minecraft Villages** | — | Included |
+| **5 Live RGB & 3 Pro Themes** | — | Included |
+| **Custom Discord Status, Spotify RPC & Horizon** | — | Included |
+
+---
+
+## Code signing policy
+
+Free code signing on Windows is provided by [SignPath.io](https://signpath.io/), using a certificate by [SignPath Foundation](https://signpath.org/).
+
+### Roles and Responsibilities
+* **Project Maintainers / Approvers:** `@lowcorelauncher`
+* **Build & Signing Pipeline:** Official Windows release installers are built and submitted for signing exclusively via GitHub Actions workflows in this repository.
+
+### Privacy & Security Policy
+* LowCore Client collects zero telemetry and will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it (such as Microsoft authentication, server connections, or Modrinth/CurseForge content downloads).
+* All official Windows binaries are compiled directly from public source code in this repository using Nuitka and Inno Setup, and signed automatically via SignPath.
