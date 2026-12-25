@@ -242,7 +242,7 @@ def sync_cosmetics_to_instance(instance_dir: str, account: dict = None, cfg_data
         acct_type = "microsoft" if is_ms else "cracked"
         player_name = str((account or {}).get("name") or "Player").strip()[:64] or "Player"
 
-        # 1. Custom Cape sync (static PNG/JPG free for all; animated GIF gated to PRO)
+        # 1. Custom Cape sync (PNG, JPG & animated GIF free for everyone)
         cape_enabled = bool(cfg_data.get("custom_cape_enabled", False))
         cape_src = str(cfg_data.get("custom_cape_path") or "")
         if cape_enabled and (not cape_src or not os.path.isfile(cape_src)):
@@ -264,26 +264,22 @@ def sync_cosmetics_to_instance(instance_dir: str, account: dict = None, cfg_data
                         is_gif = cf.read(6) in (b"GIF87a", b"GIF89a")
                 except OSError:
                     pass
-            if is_gif and not is_premium:
-                if log:
-                    log("[CLIENT] Animated GIF cape skipped (LowCore PRO required); equip a static .PNG cape.")
-            else:
-                cape_fname = "lowcore_cape.gif" if is_gif else "lowcore_cape.png"
-                dst_cape = os.path.join(cfg_dir, cape_fname)
-                other_cape = os.path.join(cfg_dir, "lowcore_cape.png" if is_gif else "lowcore_cape.gif")
-                if os.path.isfile(other_cape):
-                    try:
-                        os.remove(other_cape)
-                    except OSError:
-                        pass
+            cape_fname = "lowcore_cape.gif" if is_gif else "lowcore_cape.png"
+            dst_cape = os.path.join(cfg_dir, cape_fname)
+            other_cape = os.path.join(cfg_dir, "lowcore_cape.png" if is_gif else "lowcore_cape.gif")
+            if os.path.isfile(other_cape):
                 try:
-                    if os.path.abspath(cape_src) != os.path.abspath(dst_cape):
-                        shutil.copy2(cape_src, dst_cape)
-                    cape_sha = _sha1(dst_cape)
-                    cape_ok = True
-                except Exception:
-                    cape_ok = False
-                    cape_fname = ""
+                    os.remove(other_cape)
+                except OSError:
+                    pass
+            try:
+                if os.path.abspath(cape_src) != os.path.abspath(dst_cape):
+                    shutil.copy2(cape_src, dst_cape)
+                cape_sha = _sha1(dst_cape)
+                cape_ok = True
+            except Exception:
+                cape_ok = False
+                cape_fname = ""
 
         if not cape_ok:
             for cname in ("lowcore_cape.png", "lowcore_cape.gif"):
@@ -358,11 +354,19 @@ def sync_cosmetics_to_instance(instance_dir: str, account: dict = None, cfg_data
         nt_gold_name = bool(cfg_data.get("pro_nametag_gold_name", True))
         nt_chroma = bool(cfg_data.get("pro_nametag_chroma", False))
 
-        # 4. PRO-Only In-Game Cosmetics Studio Sync (disabled & stripped when not PRO)
+        # 4. PRO-Only In-Game Cosmetics Studio Sync (Santa Hat unlocks permanently via GitHub Star promo; other PRO FX stay locked)
+        xmas_unlocked = bool(cfg_data.get("christmas_hat_unlocked", False))
+
         pro_elytra = bool(is_premium and cfg_data.get("pro_elytra_sync", True))
-        pro_cos3d = str(cfg_data.get("pro_cosmetic_3d", "None") or "None") if is_premium else "None"
-        if pro_cos3d not in ("None", "Halo", "Royal Crown", "Dragon Wings", "Angel Wings", "Shoulder Companion"):
-            pro_cos3d = "None"
+        raw_cos3d = str(cfg_data.get("pro_cosmetic_3d", "None") or "None")
+        if is_premium:
+            pro_cos3d = (
+                raw_cos3d
+                if raw_cos3d in ("None", "Halo", "Royal Crown", "Dragon Wings", "Angel Wings", "Shoulder Companion", "Santa Hat")
+                else "None"
+            )
+        else:
+            pro_cos3d = "Santa Hat" if (xmas_unlocked and raw_cos3d == "Santa Hat") else "None"
         pro_cos_col = int(cfg_data.get("pro_cosmetic_color", 0xFFF59E0B) if is_premium else 0xFFF59E0B) & 0xFFFFFFFF
         pro_pop_fx = str(cfg_data.get("pro_pop_effect", "None") or "None") if is_premium else "None"
         if pro_pop_fx not in ("None", "Lightning Strike", "Firework Burst", "Ember Vortex", "Chroma Confetti"):
@@ -374,10 +378,10 @@ def sync_cosmetics_to_instance(instance_dir: str, account: dict = None, cfg_data
         pro_glint_chroma = bool(is_premium and cfg_data.get("pro_glint_chroma", False))
 
         sync_payload = (
-            f"v2|{acct_type}|{player_name}|{int(skin_enabled)}|{skin_variant}|{skin_sha}|0|"
+            f"v3|{acct_type}|{player_name}|{int(skin_enabled)}|{skin_variant}|{skin_sha}|0|"
             f"{int(cape_ok)}|{cape_fname}|{cape_sha}|"
             f"{int(nt_custom)}|{nt_style}|{nt_tag}|{int(nt_show_text)}|{int(nt_crown)}|{int(nt_gold_name)}|{int(nt_chroma)}|"
-            f"{int(is_premium)}|{int(pro_elytra)}|{pro_cos3d}|{pro_cos_col:08x}|{pro_pop_fx}|"
+            f"{int(is_premium)}|{int(xmas_unlocked)}|{int(pro_elytra)}|{pro_cos3d}|{pro_cos_col:08x}|{pro_pop_fx}|"
             f"{int(pro_hit_on)}|{pro_hit_col:08x}|{int(pro_glint_on)}|{pro_glint_col:08x}|{int(pro_glint_chroma)}"
         )
         sync_id = hashlib.sha256(sync_payload.encode("utf-8")).hexdigest()[:24]
@@ -390,6 +394,7 @@ def sync_cosmetics_to_instance(instance_dir: str, account: dict = None, cfg_data
         data["ely_fallback_enabled"] = False
         data["custom_cape_enabled"] = cape_ok
         data["custom_cape_file"] = cape_fname if cape_ok else ""
+        data["christmas_hat_unlocked"] = xmas_unlocked
         if nt_custom:
             data["nametag"] = {
                 "customized": True,
@@ -403,11 +408,12 @@ def sync_cosmetics_to_instance(instance_dir: str, account: dict = None, cfg_data
         else:
             data.pop("nametag", None)
 
-        if is_premium:
+        if is_premium or xmas_unlocked:
             data["pro_cosmetics"] = {
                 "elytraSync": pro_elytra,
                 "cosmetic3d": pro_cos3d,
                 "cosmeticColor": pro_cos_col,
+                "christmasHatUnlocked": xmas_unlocked,
                 "popEffect": pro_pop_fx,
                 "hitColorEnabled": pro_hit_on,
                 "hitColor": pro_hit_col,
@@ -477,10 +483,12 @@ def sync_recorder_to_instance(instance_dir: str, cfg_data: dict = None, log=None
         fmt = str(rec.get("video_format") or ("mp4" if bool(rec.get("export_mp4", True)) else "avi")).strip().lower()
         if fmt not in ("mp4", "avi", "mkv"):
             fmt = "mp4"
-        audio_src = str(rec.get("audio_source") or "mic").strip().lower()
-        if audio_src not in ("mic", "system", "both", "none"):
-            audio_src = "mic"
-        audio_on = bool(rec.get("audio_enabled", True)) and (audio_src != "none")
+        audio_src = str(rec.get("audio_source") or "both").strip().lower()
+        if audio_src == "none":
+            audio_src = "muted"
+        if audio_src not in ("mic", "system", "both", "muted"):
+            audio_src = "both"
+        audio_on = bool(rec.get("audio_enabled", True)) and (audio_src != "muted")
         try:
             abit = int(rec.get("audio_bitrate", 192))
         except Exception:
@@ -500,9 +508,13 @@ def sync_recorder_to_instance(instance_dir: str, cfg_data: dict = None, log=None
             "quality": qual,
             "videoFormat": fmt.upper(),
             "recordAudio": audio_on,
-            "audioSource": audio_src if audio_on else "none",
+            "audioSource": audio_src if audio_on else "muted",
             "audioBitrate": abit,
-            "captureCursor": bool(rec.get("capture_cursor", True)),
+            "muteGameplay": bool(rec.get("mute_gameplay", False)),
+            "muteMic": bool(rec.get("mute_mic", False)),
+            "recordLowCoreHud": bool(rec.get("record_lowcore_hud", True)),
+            "autoStopOnDisconnect": bool(rec.get("auto_stop_on_disconnect", True)),
+            "pauseWhenUnfocused": bool(rec.get("pause_when_unfocused", True)),
             "autoRecord": bool(rec.get("auto_record", False)),
             "showIndicator": bool(rec.get("show_indicator", True)),
             "indicatorPos": pos,
@@ -723,8 +735,12 @@ class GameLauncher:
         access_token = account.get("access_token")
         player_name = account.get("name", "Player")
 
-        if account.get("type") == "offline" or not access_token:
+        if account.get("type") == "offline":
             access_token = "0"
+        elif not access_token or str(access_token).strip() in ("", "0"):
+            raise RuntimeError(
+                "Your Microsoft session is missing or expired. Please sign in again in Settings → Accounts."
+            )
 
         launch_env, guard_jvm_props = _build_launch_handshake(
             is_premium=bool(is_premium),
@@ -768,6 +784,22 @@ class GameLauncher:
             options["resolutionHeight"] = str(int(custom_res["height"]))
 
         _ensure_launcher_lib_data()
+        try:
+            from core.full_optimizer import sanitize_legacy_gpu_mods
+            sanitize_legacy_gpu_mods(instance_dir, log_cb=self.log_callback)
+        except Exception:
+            pass
+        try:
+            from core.optimization import OptimizationEngine
+            tuned_cfgs = OptimizationEngine.apply_instance_perf_configs(instance_dir)
+            if tuned_cfgs and self.log_callback:
+                self.log_callback(f"[OPT] Applied safe FPS configs: {', '.join(tuned_cfgs)}")
+            repaired_cfgs = OptimizationEngine.repair_unsafe_perf_configs(instance_dir)
+            if repaired_cfgs and self.log_callback:
+                self.log_callback(f"[OPT] Repaired unsafe FPS flags: {', '.join(repaired_cfgs)}")
+        except Exception:
+            pass
+
         if disable_lowcore_mod:
             _remove_bundled_lowcore_mods(instance_dir, self.log_callback)
             if self.log_callback:
@@ -797,7 +829,34 @@ class GameLauncher:
         if qp_srv and "--quickPlayMultiplayer" not in cmd:
             cmd.extend(["--quickPlayMultiplayer", qp_srv])
 
-        # Dedicated GPU enforcement, OpenGL driver threading, and Linux GameMode
+        # Dedicated GPU enforcement, OpenGL driver threading, FFmpeg replay path, and Linux GameMode
+        try:
+            exe_name = "ffmpeg.exe" if sys.platform == "win32" else "ffmpeg"
+            ff = shutil.which("ffmpeg") or ""
+            if not ff or not os.path.isfile(ff):
+                for cand in (
+                    os.path.join(os.path.expanduser("~"), ".lowcorelauncher", "bin", exe_name),
+                    os.path.join(os.environ.get("LOCALAPPDATA", ""), "LowCoreLauncher", "bin", exe_name) if sys.platform == "win32" else "",
+                    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", exe_name),
+                    "/usr/bin/ffmpeg",
+                    "/usr/local/bin/ffmpeg",
+                ):
+                    if cand and os.path.isfile(cand):
+                        ff = cand
+                        break
+            if (not ff or not os.path.isfile(ff)):
+                try:
+                    import imageio_ffmpeg  # type: ignore
+                    ff_iio = imageio_ffmpeg.get_ffmpeg_exe()
+                    if ff_iio and os.path.isfile(ff_iio):
+                        ff = ff_iio
+                except Exception:
+                    pass
+            if ff and os.path.isfile(ff):
+                launch_env.setdefault("LOWCORE_FFMPEG", ff)
+        except Exception:
+            pass
+
         try:
             from core.optimization import OptimizationEngine
             if OptimizationEngine.ensure_windows_high_perf_gpu(cmd[0]) and self.log_callback:

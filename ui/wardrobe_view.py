@@ -18,6 +18,7 @@ Features:
 from __future__ import annotations
 
 import base64
+from collections import OrderedDict
 from functools import lru_cache
 import json
 import math
@@ -26,6 +27,7 @@ import re
 import shutil
 import struct
 import time
+import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import requests
@@ -37,6 +39,7 @@ from PyQt6.QtCore import (
     QPointF,
     QRect,
     QRectF,
+    QSize,
     Qt,
     QThread,
     QTimer,
@@ -46,6 +49,7 @@ from PyQt6.QtCore import (
 from PyQt6.QtGui import (
     QColor,
     QFont,
+    QIcon,
     QImage,
     QImageReader,
     QLinearGradient,
@@ -109,7 +113,126 @@ def _wardrobe_dir() -> str:
     d = os.path.join(os.path.expanduser("~"), ".lowcorelauncher", "wardrobe")
     os.makedirs(os.path.join(d, "skins"), exist_ok=True)
     os.makedirs(os.path.join(d, "capes"), exist_ok=True)
+    os.makedirs(os.path.join(d, "presets"), exist_ok=True)
     return d
+
+
+def _wardrobe_presets_dir() -> str:
+    d = os.path.join(os.path.expanduser("~"), ".lowcorelauncher", "wardrobe", "presets")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _wardrobe_presets_manifest() -> str:
+    return os.path.join(_wardrobe_presets_dir(), "presets.json")
+
+
+def _sanitize_preset_name(raw: str, fallback: str = "My Look") -> str:
+    cleaned = re.sub(r"\s+", " ", str(raw or "").strip())
+    if len(cleaned) > 40:
+        cleaned = cleaned[:40].strip()
+    return cleaned or fallback
+
+
+def _load_wardrobe_presets() -> List[Dict[str, Any]]:
+    fp = _wardrobe_presets_manifest()
+    if not os.path.isfile(fp):
+        return []
+    try:
+        with open(fp, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, list):
+            return [x for x in data if isinstance(x, dict)]
+    except Exception:
+        pass
+    return []
+
+
+def _save_wardrobe_presets(presets: List[Dict[str, Any]]) -> None:
+    d = _wardrobe_presets_dir()
+    fp = os.path.join(d, "presets.json")
+    tmp = os.path.join(d, "presets.json.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(presets, f, indent=2)
+    os.replace(tmp, fp)
+
+
+class _PresetNameDialog(QDialog):
+    """Compact themed modal dialog for naming or renaming a Wardrobe preset."""
+
+    def __init__(
+        self,
+        title: str,
+        prompt: str,
+        default_name: str,
+        theme: Dict[str, Any],
+        confirm_label: str = "Save Preset",
+        parent: Optional[QWidget] = None,
+    ):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.setModal(True)
+        self.setMinimumWidth(360)
+        t = dict(theme or {})
+        ac = str(t.get("accent", "#10B981"))
+        ink = str(t.get("accent_text") or _contrast_ink(ac))
+        bg = str(t.get("card_bg", "#111827"))
+        border = str(t.get("border", "#243041"))
+        text_col = str(t.get("text", "#F8FAFC"))
+        sub_col = str(t.get("text_sub", "#94A3B8"))
+        inp_bg = str(t.get("input_bg", "#0B111B"))
+        pill_bg = str(t.get("pill_bg", "#1E293B"))
+
+        self.setStyleSheet(
+            f"QDialog {{ background: {bg}; border: 1px solid {border}; border-radius: 12px; }}"
+            f"QLabel {{ color: {text_col}; background: transparent; }}"
+            f"QLineEdit {{ background: {inp_bg}; color: {text_col}; border: 1.5px solid {_rgba_str(ac, 0.7)}; "
+            f"border-radius: 8px; padding: 8px 11px; }}"
+            f"QPushButton#dlgSave {{ background: {ac}; color: {ink}; border: none; border-radius: 8px; "
+            f"padding: 7px 16px; font-weight: 800; }}"
+            f"QPushButton#dlgCancel {{ background: {pill_bg}; color: {text_col}; border: 1px solid {border}; "
+            f"border-radius: 8px; padding: 7px 14px; font-weight: 700; }}"
+        )
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 16, 18, 16)
+        lay.setSpacing(10)
+
+        hdr = QLabel(title)
+        hdr.setFont(_wfont(11, 800))
+        lay.addWidget(hdr)
+
+        sub = QLabel(prompt)
+        sub.setWordWrap(True)
+        sub.setFont(_wfont(8, 500))
+        sub.setStyleSheet(f"color: {sub_col}; background: transparent;")
+        lay.addWidget(sub)
+
+        self.name_edit = QLineEdit(default_name)
+        self.name_edit.setMaxLength(40)
+        self.name_edit.setPlaceholderText("Enter a preset name...")
+        self.name_edit.selectAll()
+        self.name_edit.returnPressed.connect(self.accept)
+        lay.addWidget(self.name_edit)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+        btn_row.addStretch()
+        cancel_btn = QPushButton("Cancel")
+        cancel_btn.setObjectName("dlgCancel")
+        cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        cancel_btn.clicked.connect(self.reject)
+        save_btn = QPushButton(confirm_label)
+        save_btn.setObjectName("dlgSave")
+        save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        save_btn.setDefault(True)
+        save_btn.clicked.connect(self.accept)
+        btn_row.addWidget(cancel_btn)
+        btn_row.addWidget(save_btn)
+        lay.addLayout(btn_row)
+
+    def preset_name(self, fallback: str = "My Look") -> str:
+        return _sanitize_preset_name(self.name_edit.text(), fallback)
 
 
 def _account_cache_dir(account: Optional[Dict[str, Any]]) -> str:
@@ -958,6 +1081,27 @@ class WardrobeCapeActionWorker(QThread):
 # Animated Equip Button (Always Visible, Gloss Sweep, Pulse, Equipped Check)
 # ---------------------------------------------------------------------------
 
+def _build_lock_pixmap(color: str = "#F59E0B", size: int = 15) -> QPixmap:
+    dpr = 2
+    img = QImage(size * dpr, size * dpr, QImage.Format.Format_ARGB32_Premultiplied)
+    img.fill(Qt.GlobalColor.transparent)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.scale(dpr, dpr)
+    m = float(size) / 18.0
+    col = QColor(color)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(QPen(col, 1.7 * m, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    p.drawArc(QRectF(5.5 * m, 2.4 * m, 7.0 * m, 6.8 * m), 0 * 16, 180 * 16)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(col)
+    p.drawRoundedRect(QRectF(3.6 * m, 7.6 * m, 10.8 * m, 8.2 * m), 2.0 * m, 2.0 * m)
+    p.end()
+    pm = QPixmap.fromImage(img)
+    pm.setDevicePixelRatio(dpr)
+    return pm
+
+
 class AnimatedEquipButton(QPushButton):
     """Self-painted animated Equip/Equipped button immune to parent stylesheet cascade."""
 
@@ -967,9 +1111,11 @@ class AnimatedEquipButton(QPushButton):
         theme: Optional[Dict[str, Any]] = None,
         accent_override: Optional[str] = None,
         parent: Optional[QWidget] = None,
+        locked: bool = False,
     ):
         super().__init__(parent)
         self._equipped = bool(is_equipped)
+        self._locked = bool(locked)
         self._loading = False
         self._theme = dict(theme or {})
         self._accent_override = accent_override
@@ -979,7 +1125,7 @@ class AnimatedEquipButton(QPushButton):
 
         self.setCursor(Qt.CursorShape.ArrowCursor if self._equipped else Qt.CursorShape.PointingHandCursor)
         self.setFixedHeight(34)
-        self.setMinimumWidth(96)
+        self.setMinimumWidth(104 if self._locked else 96)
         self.setFont(_wfont(9, 800))
 
         self._h_anim = QVariantAnimation(self)
@@ -1110,6 +1256,25 @@ class AnimatedEquipButton(QPushButton):
             p.setPen(QPen(QColor(255, 255, 255, int(90 * self._hover)), 1.0))
             p.drawPath(path)
 
+        if self._locked:
+            p.fillPath(path, _hex_col("#F59E0B", 38 if self._hover > 0.2 else 24))
+            p.setPen(QPen(_hex_col("#F59E0B", 180), 1.25))
+            p.drawPath(path)
+            lc = QColor("#F59E0B")
+            cy = r.center().y()
+            lx = r.left() + 12.0
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(lc, 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawArc(QRectF(lx + 1.8, cy - 6.0, 6.4, 5.6), 0 * 16, 180 * 16)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(lc)
+            p.drawRoundedRect(QRectF(lx + 0.5, cy - 1.2, 9.0, 6.8), 1.6, 1.6)
+            p.setPen(QColor("#FDE68A"))
+            p.setFont(_wfont(9, 800))
+            p.drawText(r.adjusted(22, 0, -6, 0), Qt.AlignmentFlag.AlignCenter, "PRO Lock")
+            p.end()
+            return
+
         p.setPen(ink_col)
         p.setFont(_wfont(9, 800))
         p.drawText(r, Qt.AlignmentFlag.AlignCenter, _wt("ui_equip", "Equip"))
@@ -1206,11 +1371,18 @@ class _ViewModePill(QWidget):
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
-            target = "2d" if event.position().x() >= self.width() / 2.0 else "3d"
-            self.set_mode(target, emit=True)
+            self._is_pressed = True
             event.accept()
             return
         super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        was_pressed = getattr(self, "_is_pressed", False)
+        self._is_pressed = False
+        super().mouseReleaseEvent(event)
+        if was_pressed and event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            target = "2d" if event.position().x() >= self.width() / 2.0 else "3d"
+            self.set_mode(target, emit=True)
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
@@ -1283,11 +1455,18 @@ class _PoseModePill(QWidget):
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
-            target = "pose" if event.position().x() >= self.width() / 2.0 else "walk"
-            self.set_mode(target, emit=True)
+            self._is_pressed = True
             event.accept()
             return
         super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        was_pressed = getattr(self, "_is_pressed", False)
+        self._is_pressed = False
+        super().mouseReleaseEvent(event)
+        if was_pressed and event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            target = "pose" if event.position().x() >= self.width() / 2.0 else "walk"
+            self.set_mode(target, emit=True)
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
@@ -1344,15 +1523,17 @@ class SkinStageWidget(QWidget):
         self._is_resizing = False
         self._window_active = True
 
-        # Pre-cropped UV texture cache & quantized shaded face cache (eliminates runtime SourceAtop passes!)
-        self._crop_cache: Dict[Tuple[int, int, int, int, int], QImage] = {}
-        self._shaded_cache: Dict[Tuple[int, int], QImage] = {}
+        # Pre-cropped UV texture cache & quantized shaded face cache (LRU OrderedDict, zero GC bursts!)
+        self._crop_cache: OrderedDict[Tuple[int, int, int, int, int], QImage] = OrderedDict()
+        self._shaded_cache: OrderedDict[Tuple[int, int], QImage] = OrderedDict()
         self._stage_bg_pm: Optional[QPixmap] = None
         self._stage_bg_key: Optional[Tuple[int, int, str, str, str]] = None
+        self._last_interaction_ts: float = time.monotonic()
+        self._idle_paused: bool = False
 
-        # Lightweight walking timer (only runs while Wardrobe is visible, focused, not resizing & 3D Walk mode is active)
+        # Lightweight adaptive walking timer (18 FPS active, slows to 8 FPS idle, auto-pauses after 25s untouched)
         self._walk_timer = QTimer(self)
-        self._walk_timer.setInterval(48)  # ~21 FPS smooth walk with 33% less CPU
+        self._walk_timer.setInterval(55)
         self._walk_timer.timeout.connect(self._on_walk_tick)
 
         # Animated GIF cape frames + timer
@@ -1383,13 +1564,24 @@ class SkinStageWidget(QWidget):
 
         self.setMinimumSize(240, 310)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
+
+    def _bump_interaction(self) -> None:
+        self._last_interaction_ts = time.monotonic()
+        was_paused = self._idle_paused
+        self._idle_paused = False
+        if self._walk_timer.interval() != 55:
+            self._walk_timer.setInterval(55)
+        if was_paused:
+            self._sync_walk_timer()
 
     def _sync_walk_timer(self) -> None:
         should_run = (
             self.isVisible()
             and self._window_active
             and not self._is_resizing
+            and not self._idle_paused
             and self._view_mode == "3d"
             and self._pose_mode == "walk"
             and self._skin is not None
@@ -1403,6 +1595,7 @@ class SkinStageWidget(QWidget):
             self.isVisible()
             and self._window_active
             and not self._is_resizing
+            and not self._idle_paused
             and len(self._cape_frames) > 1
         )
         if should_cape and not self._cape_timer.isActive():
@@ -1421,17 +1614,31 @@ class SkinStageWidget(QWidget):
 
     def set_window_active(self, active: bool) -> None:
         self._window_active = bool(active)
+        if self._window_active:
+            self._bump_interaction()
         self._sync_walk_timer()
 
     def _on_walk_tick(self) -> None:
         if not self.isVisible() or not self._window_active or self._is_resizing or self._view_mode != "3d" or self._pose_mode != "walk":
             self._walk_timer.stop()
             return
-        self._walk_phase = (self._walk_phase + 0.145) % (math.tau)
+        idle_for = time.monotonic() - self._last_interaction_ts
+        if idle_for >= 25.0:
+            self._idle_paused = True
+            self._walk_timer.stop()
+            return
+        if idle_for >= 8.0:
+            if self._walk_timer.interval() != 120:
+                self._walk_timer.setInterval(120)
+            self._walk_phase = (self._walk_phase + 0.16) % (math.tau)
+        else:
+            if self._walk_timer.interval() != 55:
+                self._walk_timer.setInterval(55)
+            self._walk_phase = (self._walk_phase + 0.145) % (math.tau)
         self.update()
 
     def _on_cape_tick(self) -> None:
-        if not self.isVisible() or not self._window_active or self._is_resizing or len(self._cape_frames) <= 1:
+        if not self.isVisible() or not self._window_active or self._is_resizing or self._idle_paused or len(self._cape_frames) <= 1:
             return
         self._cape_frame_idx = (self._cape_frame_idx + 1) % len(self._cape_frames)
         frame_img, delay_ms = self._cape_frames[self._cape_frame_idx]
@@ -1444,6 +1651,7 @@ class SkinStageWidget(QWidget):
         win = self.window()
         if win is not None:
             self._window_active = bool(win.isActiveWindow())
+        self._bump_interaction()
         self._sync_walk_timer()
 
     def hideEvent(self, event) -> None:
@@ -1488,6 +1696,7 @@ class SkinStageWidget(QWidget):
         self.pose_pill.set_mode(self._pose_mode, emit=False)
         if self._pose_mode == "pose":
             self._walk_phase = 0.78  # Classic heroic mid-stride freeze pose
+        self._bump_interaction()
         self._sync_walk_timer()
         self.update()
 
@@ -1496,6 +1705,7 @@ class SkinStageWidget(QWidget):
         self.mode_pill.set_mode(self._view_mode, emit=False)
         self.pose_pill.setVisible(self._view_mode == "3d")
         self.setCursor(Qt.CursorShape.OpenHandCursor if self._view_mode == "3d" else Qt.CursorShape.ArrowCursor)
+        self._bump_interaction()
         self._sync_walk_timer()
         self.update()
 
@@ -1511,6 +1721,7 @@ class SkinStageWidget(QWidget):
             self._crop_cache.clear()
             self._shaded_cache.clear()
         self._variant = "slim" if variant.lower() == "slim" else "classic"
+        self._bump_interaction()
         self._sync_walk_timer()
         self.update()
 
@@ -1520,6 +1731,7 @@ class SkinStageWidget(QWidget):
             self._variant = new_var
             self._crop_cache.clear()
             self._shaded_cache.clear()
+            self._bump_interaction()
             self.update()
 
     def set_cape_image(self, img: Optional[QImage]) -> None:
@@ -1529,12 +1741,14 @@ class SkinStageWidget(QWidget):
         self._cape = img.convertToFormat(QImage.Format.Format_ARGB32) if (img and not img.isNull()) else None
         self._crop_cache.clear()
         self._shaded_cache.clear()
+        self._bump_interaction()
         self.update()
 
     def set_pro_cosmetics_preview(self, cosmetic_3d: str, color_int: int, elytra_sync: bool) -> None:
         self._pro_cosmetic_3d = str(cosmetic_3d or "None")
         self._pro_cosmetic_color = int(color_int or 0xFFF59E0B) & 0xFFFFFFFF
         self._pro_elytra_sync = bool(elytra_sync)
+        self._bump_interaction()
         self.update()
 
     def set_cape_file(self, cape_path: str) -> bool:
@@ -1564,6 +1778,7 @@ class SkinStageWidget(QWidget):
                         self._cape = frames[0][0]
                         self._crop_cache.clear()
                         self._shaded_cache.clear()
+                        self._bump_interaction()
                         self._sync_walk_timer()
                         self.update()
                         return True
@@ -1579,15 +1794,15 @@ class SkinStageWidget(QWidget):
         key = (id(tex_src), su * uv_scale, sv * uv_scale, sw * uv_scale, sh * uv_scale)
         crop = self._crop_cache.get(key)
         if crop is not None:
+            self._crop_cache.move_to_end(key)
             return crop
         srect = QRect(key[1], key[2], key[3], key[4])
         if srect.right() >= tex_src.width() or srect.bottom() >= tex_src.height() or sw <= 0 or sh <= 0:
             return None
         crop = tex_src.copy(srect)
-        if len(self._crop_cache) > 280:
-            self._crop_cache.clear()
-            self._shaded_cache.clear()
         self._crop_cache[key] = crop
+        while len(self._crop_cache) > 280:
+            self._crop_cache.popitem(last=False)
         return crop
 
     def _get_cosmetic_textures(self, c_argb: int) -> Dict[str, QImage]:
@@ -1836,6 +2051,40 @@ class SkinStageWidget(QWidget):
                     continue
                 comp_wing.put(xx, yy, _mix(uc_bright, (255, 255, 255), 0.65, 215 if yy < 5 else 185))
 
+        # 6) Festive 3D Santa Hat Plush Fur Brim, Velvet Crimson Body & Pom-Pom
+        santa_fur = _PxBuf(16, 4)
+        for yy in range(4):
+            for xx in range(16):
+                noise_f = ((xx * 13 + yy * 7) % 5)
+                if yy == 0:
+                    santa_fur.put(xx, yy, _col(255, 255, 255) if noise_f != 0 else _col(241, 245, 249))
+                elif yy == 3:
+                    santa_fur.put(xx, yy, _col(203, 213, 225) if xx % 2 == 0 else _col(226, 232, 240))
+                else:
+                    santa_fur.put(xx, yy, _col(248, 250, 252) if noise_f > 1 else _col(229, 236, 244))
+
+        santa_red = _PxBuf(12, 12)
+        for yy in range(12):
+            for xx in range(12):
+                stripe = ((xx + yy * 2) % 6 == 0)
+                if yy < 2:
+                    santa_red.put(xx, yy, _col(239, 68, 68) if stripe else _col(220, 38, 38))
+                elif yy > 9:
+                    santa_red.put(xx, yy, _col(153, 27, 27))
+                else:
+                    santa_red.put(xx, yy, _col(220, 38, 38) if stripe else _col(185, 28, 28))
+
+        santa_pom = _PxBuf(6, 6)
+        for yy in range(6):
+            for xx in range(6):
+                edge = (xx in (0, 5) or yy in (0, 5))
+                if edge:
+                    santa_pom.put(xx, yy, _col(214, 222, 232))
+                elif 1 <= xx <= 3 and 1 <= yy <= 3:
+                    santa_pom.put(xx, yy, _col(255, 255, 255))
+                else:
+                    santa_pom.put(xx, yy, _col(241, 245, 249))
+
         d_mem_img = dragon_mem.to_qimage()
         d_mem_back_img = dragon_mem.to_qimage(0.72)
         a_prim_img = angel_prim.to_qimage()
@@ -1867,6 +2116,9 @@ class SkinStageWidget(QWidget):
             "comp_body": comp_body.to_qimage(),
             "comp_wing": c_wing_img,
             "comp_wing_mir": c_wing_img.mirrored(True, False),
+            "santa_fur": santa_fur.to_qimage(),
+            "santa_red": santa_red.to_qimage(),
+            "santa_pom": santa_pom.to_qimage(),
         }
         cache[rgb_key] = bundle
         return bundle
@@ -1905,6 +2157,7 @@ class SkinStageWidget(QWidget):
 
     def set_show_back(self, back: bool) -> None:
         self._show_back = back
+        self._bump_interaction()
         # Update 2D flip
         self._flip_anim.stop()
         self._flip_anim.setStartValue(self._flip_t)
@@ -1930,7 +2183,12 @@ class SkinStageWidget(QWidget):
         self.update()
 
     # ---- Interactive 360° Drag Orbit in 3D Mode ----
+    def enterEvent(self, event) -> None:
+        self._bump_interaction()
+        super().enterEvent(event)
+
     def mousePressEvent(self, event) -> None:
+        self._bump_interaction()
         if self._view_mode == "3d" and event.button() == Qt.MouseButton.LeftButton:
             self._dragging = True
             self._yaw_anim.stop()
@@ -1941,6 +2199,8 @@ class SkinStageWidget(QWidget):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
+        if self._idle_paused or (time.monotonic() - self._last_interaction_ts) > 2.0:
+            self._bump_interaction()
         if self._dragging and self._view_mode == "3d":
             dx = event.position().x() - self._last_pos.x()
             dy = event.position().y() - self._last_pos.y()
@@ -1956,6 +2216,12 @@ class SkinStageWidget(QWidget):
         if self._dragging:
             self._dragging = False
             self.setCursor(Qt.CursorShape.OpenHandCursor if self._view_mode == "3d" else Qt.CursorShape.ArrowCursor)
+        try:
+            grabber = QWidget.mouseGrabber()
+            if grabber is not None:
+                grabber.releaseMouse()
+        except Exception:
+            pass
         super().mouseReleaseEvent(event)
 
     # ---- 2D Helpers ----
@@ -2354,32 +2620,39 @@ class SkinStageWidget(QWidget):
                 h_seg = cos_tex["halo_seg"]
                 bob_h = math.sin(phase * 1.6) * 0.25
                 spin_h = (phase * 0.35) % math.tau
-                ring_r = 4.65
-                segs = 8
+                r_in = 4.10
+                r_out = 5.10
+                y_top = -2.85 + bob_h
+                y_bot = -1.95 + bob_h
+                segs = 16
                 for idx_h in range(segs):
-                    ang_m = ((idx_h + 0.5) / segs) * math.tau + spin_h
-                    seg_len = 2.0 * ring_r * math.tan(math.pi / segs) * 0.96
-                    cx_h = math.cos(ang_m) * ring_r
-                    cz_h = math.sin(ang_m) * ring_r
-                    _add_tex_cuboid(
-                        cx_h - seg_len * 0.5, -2.75 + bob_h, cz_h - 0.45,
-                        seg_len, 0.72, 0.90,
-                        {"all": h_seg},
-                        layer_bias=3,
-                        tilt_x_deg=head_nod, pivot=head_pivot,
-                        yaw_y_deg=-math.degrees(ang_m) + 90.0, yaw_pivot=(cx_h, -2.4, cz_h),
-                    )
+                    a0 = (idx_h / float(segs)) * math.tau + spin_h
+                    a1 = ((idx_h + 1) / float(segs)) * math.tau + spin_h
+                    c0, s0 = math.cos(a0), math.sin(a0)
+                    c1, s1 = math.cos(a1), math.sin(a1)
+                    o0_t = (c0 * r_out, y_top, s0 * r_out)
+                    o1_t = (c1 * r_out, y_top, s1 * r_out)
+                    o1_b = (c1 * r_out, y_bot, s1 * r_out)
+                    o0_b = (c0 * r_out, y_bot, s0 * r_out)
+                    i0_t = (c0 * r_in, y_top, s0 * r_in)
+                    i1_t = (c1 * r_in, y_top, s1 * r_in)
+                    i1_b = (c1 * r_in, y_bot, s1 * r_in)
+                    i0_b = (c0 * r_in, y_bot, s0 * r_in)
+                    _add_double_quad([o0_t, o1_t, o1_b, o0_b], h_seg, h_seg, layer_bias=3, tilt_x_deg=head_nod, pivot=head_pivot, is_cutout=False)
+                    _add_double_quad([i1_t, i0_t, i0_b, i1_b], h_seg, h_seg, layer_bias=3, tilt_x_deg=head_nod, pivot=head_pivot, is_cutout=False)
+                    _add_double_quad([i0_t, i1_t, o1_t, o0_t], h_seg, h_seg, layer_bias=3, tilt_x_deg=head_nod, pivot=head_pivot, is_cutout=False)
+                    _add_double_quad([o0_b, o1_b, i1_b, i0_b], h_seg, h_seg, layer_bias=3, tilt_x_deg=head_nod, pivot=head_pivot, is_cutout=False)
                 h_spk = cos_tex["halo_spark"]
                 for idx_s in range(4):
                     ang_s = (idx_s / 4.0) * math.tau - spin_h * 1.4
-                    sx_s = math.cos(ang_s) * 5.7
-                    sz_s = math.sin(ang_s) * 5.7
-                    sy_s = -2.45 + bob_h + math.sin(phase * 2.2 + idx_s) * 0.38
+                    sx_s = math.cos(ang_s) * 5.95
+                    sz_s = math.sin(ang_s) * 5.95
+                    sy_s = -2.40 + bob_h + math.sin(phase * 2.2 + idx_s) * 0.30
                     pts_s = [
-                        _rot_pt_pivot(sx_s - 0.7, sy_s - 0.7, sz_s, head_nod, 0.0, head_pivot),
-                        _rot_pt_pivot(sx_s + 0.7, sy_s - 0.7, sz_s, head_nod, 0.0, head_pivot),
-                        _rot_pt_pivot(sx_s + 0.7, sy_s + 0.7, sz_s, head_nod, 0.0, head_pivot),
-                        _rot_pt_pivot(sx_s - 0.7, sy_s + 0.7, sz_s, head_nod, 0.0, head_pivot),
+                        _rot_pt_pivot(sx_s - 0.55, sy_s - 0.55, sz_s, head_nod, 0.0, head_pivot),
+                        _rot_pt_pivot(sx_s + 0.55, sy_s - 0.55, sz_s, head_nod, 0.0, head_pivot),
+                        _rot_pt_pivot(sx_s + 0.55, sy_s + 0.55, sz_s, head_nod, 0.0, head_pivot),
+                        _rot_pt_pivot(sx_s - 0.55, sy_s + 0.55, sz_s, head_nod, 0.0, head_pivot),
                     ]
                     _add_double_quad(pts_s, h_spk, h_spk, layer_bias=4, is_cutout=True)
 
@@ -2458,12 +2731,49 @@ class SkinStageWidget(QWidget):
                     ]
                     _add_double_quad(p_w, c_wing, c_wing, layer_bias=4, is_cutout=True, img_back_mir=c_wing_m)
 
+            elif cos_kind == "Santa Hat":
+                s_fur = cos_tex["santa_fur"]
+                s_red = cos_tex["santa_red"]
+                s_pom = cos_tex["santa_pom"]
+                # Plush white brim sitting cleanly around top of head & outer hat layer
+                _add_tex_cuboid(
+                    -4.85, -1.75, -4.85, 9.70, 2.15, 9.70,
+                    {"all": s_fur},
+                    layer_bias=3, tilt_x_deg=head_nod, pivot=head_pivot,
+                )
+                # Stepped red velvet tiers leaning back-right (-Z, +X)
+                _add_tex_cuboid(
+                    -4.15, -3.55, -4.15, 8.30, 1.85, 8.30,
+                    {"all": s_red},
+                    layer_bias=3, tilt_x_deg=head_nod, pivot=head_pivot,
+                )
+                _add_tex_cuboid(
+                    -3.05, -5.25, -3.45, 6.50, 1.80, 6.50,
+                    {"all": s_red},
+                    layer_bias=4, tilt_x_deg=head_nod, pivot=head_pivot,
+                )
+                _add_tex_cuboid(
+                    -1.75, -6.65, -3.20, 4.40, 1.55, 4.40,
+                    {"all": s_red},
+                    layer_bias=4, tilt_x_deg=head_nod, pivot=head_pivot,
+                )
+                # Drooping tail curving behind the right side of the head
+                _add_tex_cuboid(
+                    -0.10, -6.10, -4.80, 2.50, 2.30, 2.50,
+                    {"all": s_red},
+                    layer_bias=4, tilt_x_deg=head_nod, pivot=head_pivot,
+                )
+                # Fluffy white pom-pom
+                _add_tex_cuboid(
+                    0.20, -4.25, -5.85, 2.20, 2.20, 2.20,
+                    {"all": s_pom},
+                    layer_bias=5, tilt_x_deg=head_nod, pivot=head_pivot,
+                )
+
         # Painter's algorithm: back-to-front by avg_z, then base layer before overlay
         faces_to_draw.sort(key=lambda item: (item[0], item[1]))
 
         shaded_cache = self._shaded_cache
-        if len(shaded_cache) > 220:
-            shaded_cache.clear()
 
         p.save()
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
@@ -2491,6 +2801,10 @@ class SkinStageWidget(QWidget):
                         sp.fillRect(0, 0, cached_s.width(), cached_s.height(), QColor(0, 0, 0, dark_a))
                         sp.end()
                         shaded_cache[s_key] = cached_s
+                        while len(shaded_cache) > 220:
+                            shaded_cache.popitem(last=False)
+                    else:
+                        shaded_cache.move_to_end(s_key)
                     tex_draw = cached_s
             p.save()
             p.setClipRect(dst_poly.boundingRect().adjusted(-1.0, -1.0, 1.0, 1.0), Qt.ClipOperation.IntersectClip)
@@ -2663,10 +2977,25 @@ class SkinStageWidget(QWidget):
                 for sx in (-4, -1, 2):
                     p.drawImage(QRect(cx + sx * px, top_y - int(3.2 * px), int(1.6 * px), int(1.8 * px)), cos_tex["crown_spire"])
             elif cos_kind == "Halo":
-                p.drawImage(QRect(cx - 4 * px, top_y - int(2.8 * px), 8 * px, int(1.1 * px)), cos_tex["halo_seg"])
+                p.save()
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                hc = QColor(self._pro_cosmetic_color)
+                glow_pen = QPen(QColor(hc.red(), hc.green(), hc.blue(), 190), max(2.2, 0.9 * px))
+                core_pen = QPen(QColor(255, 252, 228, 245), max(1.1, 0.42 * px))
+                p.setPen(glow_pen)
+                halo_rect = QRectF(cx - 4.4 * px, top_y - 2.9 * px, 8.8 * px, 2.0 * px)
+                p.drawEllipse(halo_rect)
+                p.setPen(core_pen)
+                p.drawEllipse(halo_rect)
+                p.restore()
             elif cos_kind == "Shoulder Companion":
                 cw_s = int(3.8 * px)
                 p.drawImage(QRect(cx - (6 + 3) * px, top_y + int(3.6 * px), cw_s, cw_s), cos_tex["comp_face"])
+            elif cos_kind == "Santa Hat":
+                p.drawImage(QRect(cx - int(4.6 * px), top_y - int(1.6 * px), int(9.2 * px), int(2.0 * px)), cos_tex["santa_fur"])
+                p.drawImage(QRect(cx - int(3.9 * px), top_y - int(3.5 * px), int(7.8 * px), int(2.0 * px)), cos_tex["santa_red"])
+                p.drawImage(QRect(cx - int(2.4 * px), top_y - int(5.4 * px), int(5.4 * px), int(2.0 * px)), cos_tex["santa_red"])
+                p.drawImage(QRect(cx + int(1.8 * px), top_y - int(4.5 * px), int(2.2 * px), int(2.2 * px)), cos_tex["santa_pom"])
         p.restore()
 
 
@@ -3072,6 +3401,8 @@ class WardrobeView(QWidget):
     character_visual_changed = pyqtSignal(object, object, str)  # (skin_QImage_or_None, cape_QImage_or_None, variant)
     cosmetics_changed = pyqtSignal(str, int, bool)  # (cosmetic_3d, color_argb, elytra_sync)
     skin_changed = pyqtSignal()
+    pro_feature_requested = pyqtSignal(str, str)
+    christmas_promo_requested = pyqtSignal()
 
     def __init__(
         self,
@@ -3212,6 +3543,7 @@ class WardrobeView(QWidget):
         self.set_theme(self._theme)
         self._reload_saved_skins_gallery(force=True)
         self._reload_cape_presets()
+        self._reload_presets_gallery()
         self._reload_pro_cosmetics_ui()
         # Immediately hydrate from disk cache if already cached!
         self._hydrate_from_disk_cache()
@@ -3230,6 +3562,11 @@ class WardrobeView(QWidget):
         self.stage.set_resizing(active)
 
     def set_window_active(self, active: bool) -> None:
+        self.stage.set_window_active(active)
+        if active:
+            self._reload_presets_gallery()
+
+    def set_tab_active(self, active: bool) -> None:
         self.stage.set_window_active(active)
 
     def set_theme(self, theme: Dict[str, Any]) -> None:
@@ -3261,8 +3598,12 @@ class WardrobeView(QWidget):
         self.status_lbl.setStyleSheet(f"color: {t['text_sub']}; background: transparent;")
         if hasattr(self, "_custom_capes_sub"):
             self._custom_capes_sub.setStyleSheet(f"color: {t['text_sub']}; background: transparent;")
+        if hasattr(self, "_presets_sub"):
+            self._presets_sub.setStyleSheet(f"color: {t['text_sub']}; background: transparent;")
         if hasattr(self, "_pro_cos_sub"):
             self._pro_cos_sub.setStyleSheet(f"color: {t['text_sub']}; background: transparent;")
+        if hasattr(self, "presets_grid"):
+            self._reload_presets_gallery()
         if hasattr(self, "pro_cos3d_cb"):
             self.pro_cos3d_cb.set_theme(t)
         if hasattr(self, "pro_pop_fx_cb"):
@@ -3272,6 +3613,13 @@ class WardrobeView(QWidget):
                 getattr(self, sw_attr).set_theme(t)
         if hasattr(self, "btn_pro_cos_col"):
             self._refresh_pro_color_buttons()
+        if hasattr(self, "_xmas_hat_card"):
+            _d = getattr(self._cfg, "data", {}) or {}
+            self._refresh_xmas_hat_card_ui(
+                self._is_pro(),
+                self._is_christmas_hat_unlocked(),
+                str(_d.get("pro_cosmetic_3d", "None") or "None"),
+            )
         outline_col = "rgba(15, 23, 42, 0.28)" if t.get("is_light") else "rgba(255, 255, 255, 0.34)"
         self.setStyleSheet(
             f"QWidget#pageBg {{ background: transparent; }}"
@@ -3398,8 +3746,14 @@ class WardrobeView(QWidget):
         self.btn_apply_skin.setObjectName("accentBtn")
         self.btn_apply_skin.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_apply_skin.clicked.connect(self._apply_staged_skin)
+        self._btn_save_skin_preset = QPushButton("Save Preset...")
+        self._btn_save_skin_preset.setObjectName("secondaryBtn")
+        self._btn_save_skin_preset.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_save_skin_preset.clicked.connect(lambda: self._save_current_preset(include_skin=True, include_cape=True))
+
         u_row.addWidget(self._btn_pick_skin)
         u_row.addWidget(self.btn_apply_skin)
+        u_row.addWidget(self._btn_save_skin_preset)
         u_row.addStretch()
         ul.addLayout(u_row)
 
@@ -3444,17 +3798,17 @@ class WardrobeView(QWidget):
         self._custom_capes_hdr.setFont(_wfont(11, 700))
         ch_row.addWidget(self._custom_capes_hdr, 1)
 
-        self._custom_capes_gif_badge = QLabel("PNG/JPG Free · Animated GIF = PRO")
+        self._custom_capes_gif_badge = QLabel("PNG / JPG / GIF · Free for Everyone")
         self._custom_capes_gif_badge.setFont(_wfont(8, 700))
         self._custom_capes_gif_badge.setStyleSheet(
-            "color: #F59E0B; background: rgba(245, 158, 11, 0.12); "
-            "border: 1px solid rgba(245, 158, 11, 0.35); border-radius: 7px; padding: 3px 9px;"
+            "color: #10B981; background: rgba(16, 185, 129, 0.14); "
+            "border: 1px solid rgba(16, 185, 129, 0.35); border-radius: 7px; padding: 3px 9px;"
         )
         ch_row.addWidget(self._custom_capes_gif_badge)
         cl.addLayout(ch_row)
 
         self._custom_capes_sub = QLabel(
-            "Upload your own static .PNG or .JPG cape — syncs straight into Minecraft. Animated .GIF capes require LowCore PRO."
+            "Upload your own static .PNG/.JPG or animated .GIF cape — free for everyone and syncs straight into Minecraft."
         )
         self._custom_capes_sub.setWordWrap(True)
         self._custom_capes_sub.setFont(_wfont(8, 500))
@@ -3474,6 +3828,13 @@ class WardrobeView(QWidget):
         self._btn_remove_cape.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_remove_cape.clicked.connect(self._remove_custom_cape)
         c_btn_row.addWidget(self._btn_remove_cape)
+
+        self._btn_save_cape_preset = QPushButton("Save Preset...")
+        self._btn_save_cape_preset.setObjectName("secondaryBtn")
+        self._btn_save_cape_preset.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_save_cape_preset.clicked.connect(lambda: self._save_current_preset(include_skin=True, include_cape=True))
+        c_btn_row.addWidget(self._btn_save_cape_preset)
+
         c_btn_row.addStretch()
         cl.addLayout(c_btn_row)
 
@@ -3486,6 +3847,51 @@ class WardrobeView(QWidget):
         self.preset_capes_grid.setAlignment(Qt.AlignmentFlag.AlignTop)
         cl.addWidget(self.preset_capes_host)
         lay.addWidget(cape_card)
+
+        # 2a. Saved Wardrobe Presets (Nameable & Synced with In-Game)
+        presets_card = QFrame()
+        presets_card.setObjectName("glassCard")
+        prl = QVBoxLayout(presets_card)
+        prl.setContentsMargins(16, 14, 16, 14)
+        prl.setSpacing(10)
+
+        prh_row = QHBoxLayout()
+        prh_row.setSpacing(8)
+        self._presets_hdr = QLabel("Saved Wardrobe Presets")
+        self._presets_hdr.setFont(_wfont(11, 700))
+        prh_row.addWidget(self._presets_hdr, 1)
+
+        self._presets_sync_badge = QLabel("Synced with In-Game")
+        self._presets_sync_badge.setFont(_wfont(8, 700))
+        self._presets_sync_badge.setStyleSheet(
+            "color: #10B981; background: rgba(16, 185, 129, 0.14); "
+            "border: 1px solid rgba(16, 185, 129, 0.35); border-radius: 7px; padding: 3px 9px;"
+        )
+        prh_row.addWidget(self._presets_sync_badge)
+
+        self._btn_save_look_preset = QPushButton("+ Save Current Look...")
+        self._btn_save_look_preset.setObjectName("accentBtn")
+        self._btn_save_look_preset.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_save_look_preset.clicked.connect(lambda: self._save_current_preset(include_skin=True, include_cape=True))
+        prh_row.addWidget(self._btn_save_look_preset)
+        prl.addLayout(prh_row)
+
+        self._presets_sub = QLabel(
+            "Save, name, rename, and equip your custom skin + cape combinations. Presets saved inside Minecraft appear here automatically."
+        )
+        self._presets_sub.setWordWrap(True)
+        self._presets_sub.setFont(_wfont(8, 500))
+        self._presets_sub.setStyleSheet("color: #94A3B8; background: transparent;")
+        prl.addWidget(self._presets_sub)
+
+        self.presets_host = QWidget()
+        self.presets_host.setObjectName("presetsHostInner")
+        self.presets_host.setStyleSheet("QWidget#presetsHostInner { background: transparent; }")
+        self.presets_grid = QVBoxLayout(self.presets_host)
+        self.presets_grid.setContentsMargins(0, 0, 0, 0)
+        self.presets_grid.setSpacing(8)
+        prl.addWidget(self.presets_host)
+        lay.addWidget(presets_card)
 
         # 2b. In-Game Cosmetics Studio (PRO ONLY)
         pro_card = QFrame()
@@ -3517,6 +3923,60 @@ class WardrobeView(QWidget):
         self._pro_cos_sub.setStyleSheet("color: #94A3B8; background: transparent;")
         pl.addWidget(self._pro_cos_sub)
 
+        # Limited-time 3D Christmas Hat promo card (GitHub Star unlock)
+        self._xmas_hat_card = QFrame()
+        self._xmas_hat_card.setObjectName("xmasHatPromoCard")
+        self._xmas_hat_card.setStyleSheet(
+            "QFrame#xmasHatPromoCard { background: rgba(220, 38, 38, 0.10); "
+            "border: 1px solid rgba(248, 113, 113, 0.36); border-radius: 11px; }"
+        )
+        xh_row = QHBoxLayout(self._xmas_hat_card)
+        xh_row.setContentsMargins(12, 9, 12, 9)
+        xh_row.setSpacing(10)
+
+        self._xmas_hat_icon = QLabel()
+        self._xmas_hat_icon.setFixedSize(42, 42)
+        self._xmas_hat_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._xmas_hat_icon.setStyleSheet("background: transparent; border: none;")
+        try:
+            from ui.christmas_promo_modal import build_santa_hat_preview_pixmap
+            self._xmas_hat_icon.setPixmap(build_santa_hat_preview_pixmap(38))
+        except Exception:
+            self._xmas_hat_icon.setText("🎄")
+        xh_row.addWidget(self._xmas_hat_icon)
+
+        xh_text_col = QVBoxLayout()
+        xh_text_col.setSpacing(2)
+        xh_title_row = QHBoxLayout()
+        xh_title_row.setSpacing(6)
+        self._xmas_hat_title = QLabel("3D Christmas Hat")
+        self._xmas_hat_title.setFont(_wfont(9, 800))
+        self._xmas_hat_title.setStyleSheet("color: #F8FAFC; background: transparent; border: none;")
+        xh_title_row.addWidget(self._xmas_hat_title)
+
+        self._xmas_hat_badge = QLabel("LOCKED")
+        self._xmas_hat_badge.setFont(_wfont(7, 800))
+        xh_title_row.addWidget(self._xmas_hat_badge)
+        xh_title_row.addStretch()
+        xh_text_col.addLayout(xh_title_row)
+
+        self._xmas_hat_desc = QLabel(
+            "Limited Christmas update cosmetic — star our GitHub repo by January 23, 2027 to unlock free forever."
+        )
+        self._xmas_hat_desc.setWordWrap(True)
+        self._xmas_hat_desc.setFont(_wfont(8, 500))
+        self._xmas_hat_desc.setStyleSheet("color: #CBD5E1; background: transparent; border: none;")
+        xh_text_col.addWidget(self._xmas_hat_desc)
+        xh_row.addLayout(xh_text_col, 1)
+
+        self._btn_xmas_action = QPushButton("⭐ Star Repo to Unlock")
+        self._btn_xmas_action.setFixedHeight(32)
+        self._btn_xmas_action.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_xmas_action.setFont(_wfont(8, 800))
+        self._btn_xmas_action.clicked.connect(self._on_xmas_hat_action_clicked)
+        xh_row.addWidget(self._btn_xmas_action)
+        pl.addWidget(self._xmas_hat_card)
+
         self.chk_pro_elytra = AnimatedToggleSwitch("Animated Elytra Sync (mirror custom cape onto Elytra wings)", self._theme)
         self.chk_pro_elytra.setFont(_wfont(9, 700))
         self.chk_pro_elytra.toggled.connect(lambda _c: self._on_pro_cosmetic_edited())
@@ -3528,9 +3988,9 @@ class WardrobeView(QWidget):
         cos3d_lbl.setFont(_wfont(9, 700))
         cos3d_row.addWidget(cos3d_lbl)
         self.pro_cos3d_cb = AnimatedDropdown(self._theme)
-        self.pro_cos3d_cb.addItems(["None", "Halo", "Royal Crown", "Dragon Wings", "Angel Wings", "Shoulder Companion"])
+        self.pro_cos3d_cb.addItems(["None", "Halo", "Royal Crown", "Dragon Wings", "Angel Wings", "Shoulder Companion", "Santa Hat"])
         self.pro_cos3d_cb.setFixedHeight(34)
-        self.pro_cos3d_cb.currentTextChanged.connect(lambda _t: self._on_pro_cosmetic_edited())
+        self.pro_cos3d_cb.currentIndexChanged.connect(lambda _i: self._on_pro_cosmetic_edited())
         cos3d_row.addWidget(self.pro_cos3d_cb, 1)
 
         self.btn_pro_cos_col = QPushButton("Accessory Color...")
@@ -3549,7 +4009,7 @@ class WardrobeView(QWidget):
         self.pro_pop_fx_cb = AnimatedDropdown(self._theme)
         self.pro_pop_fx_cb.addItems(["None", "Lightning Strike", "Firework Burst", "Ember Vortex", "Chroma Confetti"])
         self.pro_pop_fx_cb.setFixedHeight(34)
-        self.pro_pop_fx_cb.currentTextChanged.connect(lambda _t: self._on_pro_cosmetic_edited())
+        self.pro_pop_fx_cb.currentIndexChanged.connect(lambda _i: self._on_pro_cosmetic_edited())
         pop_row.addWidget(self.pro_pop_fx_cb, 1)
         pl.addLayout(pop_row)
 
@@ -3639,11 +4099,132 @@ class WardrobeView(QWidget):
         self._saved_skins_hdr.setText(_wt("ui_saved_skins_hdr", "SAVED SKINS LIBRARY"))
         self._off_capes_hdr.setText(_wt("ui_official_capes_hdr", "Official Minecraft Capes (Mojang Account)"))
         self._btn_hide_off.setText(_bt(_wt("ui_hide_official_cape", "Hide Official Cape")))
+        if hasattr(self, "_btn_save_skin_preset"):
+            self._btn_save_skin_preset.setText(_bt(_wt("ui_save_preset", "Save Preset...")))
+        if hasattr(self, "_btn_save_cape_preset"):
+            self._btn_save_cape_preset.setText(_bt(_wt("ui_save_preset", "Save Preset...")))
+        if hasattr(self, "_presets_hdr"):
+            self._presets_hdr.setText(_wt("ui_saved_presets_hdr", "Saved Wardrobe Presets"))
         self._reload_saved_skins_gallery(force=True)
         self._reload_cape_presets()
+        self._reload_presets_gallery()
         self._reload_pro_cosmetics_ui()
         self._render_official_capes(self._official_capes)
         self.stage.update()
+
+    def _is_christmas_hat_unlocked(self) -> bool:
+        data = getattr(self._cfg, "data", {}) or {}
+        return bool(data.get("christmas_hat_unlocked", False))
+
+    @staticmethod
+    def _is_santa_hat_offer_active() -> bool:
+        try:
+            from ui.christmas_promo_modal import is_santa_hat_offer_active
+            return bool(is_santa_hat_offer_active())
+        except Exception:
+            import datetime
+            return datetime.date.today() <= datetime.date(2027, 1, 23)
+
+    @staticmethod
+    def _santa_hat_end_label() -> str:
+        try:
+            from ui.christmas_promo_modal import SANTA_HAT_OFFER_END_LABEL
+            return str(SANTA_HAT_OFFER_END_LABEL)
+        except Exception:
+            return "January 23, 2027"
+
+    def _on_xmas_hat_action_clicked(self) -> None:
+        if self._is_christmas_hat_unlocked() or self._is_pro():
+            idx = self.pro_cos3d_cb.findData("Santa Hat")
+            if idx >= 0:
+                if self.pro_cos3d_cb.currentIndex() == idx:
+                    # Toggle off if already equipped
+                    none_idx = self.pro_cos3d_cb.findData("None")
+                    self.pro_cos3d_cb.setCurrentIndex(none_idx if none_idx >= 0 else 0)
+                else:
+                    self.pro_cos3d_cb.setCurrentIndex(idx)
+            return
+        if not self._is_santa_hat_offer_active():
+            return
+        self.christmas_promo_requested.emit()
+
+    def _refresh_xmas_hat_card_ui(self, is_pro: bool, is_xmas_unlocked: bool, active_c3d: str) -> None:
+        if not hasattr(self, "_xmas_hat_card"):
+            return
+        unlocked = bool(is_pro or is_xmas_unlocked)
+        is_dark = not bool(self._theme.get("is_light", False)) if isinstance(self._theme, dict) else True
+        title_col = "#F8FAFC" if is_dark else "#0F172A"
+        desc_col = "#CBD5E1" if is_dark else "#475569"
+        self._xmas_hat_title.setStyleSheet(f"color: {title_col}; background: transparent; border: none;")
+        self._xmas_hat_desc.setStyleSheet(f"color: {desc_col}; background: transparent; border: none;")
+
+        if unlocked:
+            self._xmas_hat_card.setStyleSheet(
+                "QFrame#xmasHatPromoCard { background: rgba(16, 185, 129, 0.10); "
+                "border: 1px solid rgba(16, 185, 129, 0.38); border-radius: 11px; }"
+            )
+            self._xmas_hat_badge.setText("UNLOCKED")
+            self._xmas_hat_badge.setStyleSheet(
+                "color: #10B981; background: rgba(16, 185, 129, 0.16); "
+                "border: 1px solid rgba(16, 185, 129, 0.45); border-radius: 5px; padding: 1px 6px;"
+            )
+            self._xmas_hat_desc.setText("Unlocked! Works in both the Launcher preview and in-game.")
+            self._btn_xmas_action.setEnabled(True)
+            if active_c3d == "Santa Hat":
+                self._btn_xmas_action.setText("Equipped ✓")
+                self._btn_xmas_action.setStyleSheet(
+                    "QPushButton { background: rgba(16, 185, 129, 0.22); color: #10B981; "
+                    "border: 1px solid rgba(16, 185, 129, 0.55); border-radius: 8px; padding: 0px 12px; }"
+                    "QPushButton:hover { background: rgba(16, 185, 129, 0.32); }"
+                )
+            else:
+                self._btn_xmas_action.setText("Equip 3D Hat")
+                self._btn_xmas_action.setStyleSheet(
+                    "QPushButton { background: #10B981; color: #052E16; "
+                    "border: none; border-radius: 8px; padding: 0px 12px; }"
+                    "QPushButton:hover { background: #34D399; }"
+                )
+        elif self._is_santa_hat_offer_active():
+            end_lbl = self._santa_hat_end_label()
+            self._xmas_hat_card.setStyleSheet(
+                "QFrame#xmasHatPromoCard { background: rgba(220, 38, 38, 0.10); "
+                "border: 1px solid rgba(248, 113, 113, 0.38); border-radius: 11px; }"
+            )
+            self._xmas_hat_badge.setText(f"ENDS {end_lbl.upper()}")
+            self._xmas_hat_badge.setStyleSheet(
+                "color: #FDE68A; background: rgba(220, 38, 38, 0.24); "
+                "border: 1px solid rgba(248, 113, 113, 0.52); border-radius: 5px; padding: 1px 6px;"
+            )
+            self._xmas_hat_desc.setText(
+                f"Limited holiday cosmetic — star our GitHub repo by {end_lbl} to unlock free forever."
+            )
+            self._btn_xmas_action.setEnabled(True)
+            self._btn_xmas_action.setText("⭐ Star Repo to Unlock")
+            self._btn_xmas_action.setStyleSheet(
+                "QPushButton { background: #F59E0B; color: #0F172A; "
+                "border: none; border-radius: 8px; padding: 0px 12px; }"
+                "QPushButton:hover { background: #FBBF24; }"
+            )
+        else:
+            end_lbl = self._santa_hat_end_label()
+            self._xmas_hat_card.setStyleSheet(
+                "QFrame#xmasHatPromoCard { background: rgba(148, 163, 184, 0.08); "
+                "border: 1px solid rgba(148, 163, 184, 0.28); border-radius: 11px; }"
+            )
+            self._xmas_hat_badge.setText("OFFER ENDED")
+            self._xmas_hat_badge.setStyleSheet(
+                "color: #CBD5E1; background: rgba(100, 116, 139, 0.22); "
+                "border: 1px solid rgba(148, 163, 184, 0.42); border-radius: 5px; padding: 1px 6px;"
+            )
+            self._xmas_hat_desc.setText(
+                f"The GitHub star unlock offer ended on {end_lbl}. Existing unlocks remain active forever."
+            )
+            self._btn_xmas_action.setEnabled(False)
+            self._btn_xmas_action.setText("Offer Ended")
+            self._btn_xmas_action.setStyleSheet(
+                "QPushButton { background: rgba(100, 116, 139, 0.26); color: #94A3B8; "
+                "border: 1px solid rgba(148, 163, 184, 0.30); border-radius: 8px; padding: 0px 12px; }"
+            )
 
     def _reload_pro_cosmetics_ui(self) -> None:
         """Load PRO In-Game Cosmetics Studio controls cleanly without triggering recursive saves."""
@@ -3653,9 +4234,10 @@ class WardrobeView(QWidget):
         try:
             data = getattr(self._cfg, "data", {}) or {}
             is_pro = self._is_pro()
+            is_xmas_unlocked = self._is_christmas_hat_unlocked()
             ely = bool(data.get("pro_elytra_sync", True))
             c3d = str(data.get("pro_cosmetic_3d", "None") or "None")
-            if c3d not in ("None", "Halo", "Royal Crown", "Dragon Wings", "Angel Wings", "Shoulder Companion"):
+            if c3d not in ("None", "Halo", "Royal Crown", "Dragon Wings", "Angel Wings", "Shoulder Companion", "Santa Hat"):
                 c3d = "None"
             c_col = int(data.get("pro_cosmetic_color", 0xFFF59E0B)) & 0xFFFFFFFF
             pop_fx = str(data.get("pro_pop_effect", "None") or "None")
@@ -3665,12 +4247,53 @@ class WardrobeView(QWidget):
             glint_on = bool(data.get("pro_glint_enabled", False))
             glint_chroma = bool(data.get("pro_glint_chroma", False))
 
-            self.chk_pro_elytra.setChecked(ely)
-            self.pro_cos3d_cb.setCurrentText(c3d)
-            self.pro_pop_fx_cb.setCurrentText(pop_fx)
-            self.chk_pro_hit_col.setChecked(hit_on)
-            self.chk_pro_glint.setChecked(glint_on)
-            self.chk_pro_glint_chroma.setChecked(glint_chroma)
+            lock_pm = _build_lock_pixmap("#F59E0B", 15)
+            self.pro_cos3d_cb.clear()
+            for opt in ("None", "Halo", "Royal Crown", "Dragon Wings", "Angel Wings", "Shoulder Companion", "Santa Hat"):
+                if opt == "Santa Hat":
+                    locked_opt = (not is_pro) and (not is_xmas_unlocked)
+                    if locked_opt:
+                        if self._is_santa_hat_offer_active():
+                            lbl = f"{opt} (Star Repo by Jan 23, 2027)"
+                        else:
+                            lbl = f"{opt} (Offer Ended Jan 23, 2027)"
+                    else:
+                        lbl = opt
+                else:
+                    locked_opt = (not is_pro) and (opt != "None")
+                    lbl = f"{opt} (PRO Locked)" if locked_opt else opt
+                self.pro_cos3d_cb.addItem(
+                    lbl,
+                    opt,
+                    icon=(lock_pm if locked_opt else None),
+                )
+            self.pro_pop_fx_cb.clear()
+            for fx in ("None", "Lightning Strike", "Firework Burst", "Ember Vortex", "Chroma Confetti"):
+                locked_fx = (not is_pro) and (fx != "None")
+                self.pro_pop_fx_cb.addItem(
+                    f"{fx} (PRO Locked)" if locked_fx else fx,
+                    fx,
+                    icon=(lock_pm if locked_fx else None),
+                )
+
+            self.chk_pro_elytra.setChecked(ely if is_pro else False)
+            target_c3d = c3d if (is_pro or (is_xmas_unlocked and c3d == "Santa Hat")) else "None"
+            ci = self.pro_cos3d_cb.findData(target_c3d)
+            self.pro_cos3d_cb.setCurrentIndex(ci if ci >= 0 else 0)
+            target_fx = pop_fx if is_pro else "None"
+            fi = self.pro_pop_fx_cb.findData(target_fx)
+            self.pro_pop_fx_cb.setCurrentIndex(fi if fi >= 0 else 0)
+            self.chk_pro_hit_col.setChecked(hit_on if is_pro else False)
+            self.chk_pro_glint.setChecked(glint_on if is_pro else False)
+            self.chk_pro_glint_chroma.setChecked(glint_chroma if is_pro else False)
+
+            for _tg in (self.chk_pro_elytra, self.chk_pro_hit_col, self.chk_pro_glint, self.chk_pro_glint_chroma):
+                _tg.set_locked(not is_pro)
+            for _btn in (self.btn_pro_cos_col, self.btn_pro_hit_col, self.btn_pro_glint_col):
+                _btn.setIcon(QIcon() if is_pro else QIcon(lock_pm))
+                _btn.setIconSize(QSize(14, 14))
+
+            self._refresh_xmas_hat_card_ui(is_pro, is_xmas_unlocked, target_c3d)
 
             if is_pro:
                 self._pro_cos_badge.setText("PRO ACTIVE")
@@ -3679,19 +4302,36 @@ class WardrobeView(QWidget):
                     "border: 1px solid rgba(16, 185, 129, 0.45); border-radius: 7px; padding: 3px 9px;"
                 )
                 self._pro_cos_sub.setText(
-                    "Equip Animated Elytra Sync, 3D Halo / Crown / Wings, Kill & Totem Pop FX, Custom Hit Flash Tint, and Chroma Enchant Glint in-game."
+                    "Equip Animated Elytra Sync, 3D Halo / Crown / Wings / Santa Hat, Kill & Totem Pop FX, Custom Hit Flash Tint, and Chroma Enchant Glint in-game."
                 )
                 self.stage.set_pro_cosmetics_preview(c3d, c_col, ely)
                 self.cosmetics_changed.emit(c3d, c_col, ely)
+            elif is_xmas_unlocked:
+                self._pro_cos_badge.setText("SANTA HAT UNLOCKED")
+                self._pro_cos_badge.setStyleSheet(
+                    "color: #FDE68A; background: rgba(225, 29, 72, 0.22); "
+                    "border: 1px solid rgba(225, 29, 72, 0.52); border-radius: 7px; padding: 3px 9px;"
+                )
+                self._pro_cos_sub.setText(
+                    "Your 3D Christmas Hat is unlocked forever (works in Launcher & In-Game)! Other 3D cosmetics, Elytra sync & FX require LowCore PRO."
+                )
+                free_c3d = "Santa Hat" if c3d == "Santa Hat" else "None"
+                self.stage.set_pro_cosmetics_preview(free_c3d, c_col, False)
+                self.cosmetics_changed.emit(free_c3d, c_col, False)
             else:
-                self._pro_cos_badge.setText("PRO ONLY")
+                self._pro_cos_badge.setText("LOCKED · PRO ONLY")
                 self._pro_cos_badge.setStyleSheet(
                     "color: #F59E0B; background: rgba(245, 158, 11, 0.14); "
                     "border: 1px solid rgba(245, 158, 11, 0.45); border-radius: 7px; padding: 3px 9px;"
                 )
-                self._pro_cos_sub.setText(
-                    "Requires LowCore PRO to sync in-game. Static capes & the Zero-Lag Replay Vault stay Free for everyone."
-                )
+                if self._is_santa_hat_offer_active():
+                    self._pro_cos_sub.setText(
+                        f"Star our GitHub repo by {self._santa_hat_end_label()} to unlock the 3D Christmas Hat free forever! Other 3D cosmetics, Elytra sync & FX require LowCore PRO."
+                    )
+                else:
+                    self._pro_cos_sub.setText(
+                        f"The 3D Christmas Hat offer ended on {self._santa_hat_end_label()}. 3D cosmetics, Elytra sync & FX require LowCore PRO."
+                    )
                 self.stage.set_pro_cosmetics_preview("None", c_col, False)
                 self.cosmetics_changed.emit("None", c_col, False)
 
@@ -3719,7 +4359,10 @@ class WardrobeView(QWidget):
 
     def _pick_pro_color(self, cfg_key: str, title: str, with_alpha: bool) -> None:
         if not self._is_pro():
-            self.toast_requested.emit("In-Game Cosmetics Studio requires LowCore PRO!")
+            self.pro_feature_requested.emit(
+                title.replace("Choose ", ""),
+                "Customizing 3D accessory, hit flash, and enchant glint colors requires LowCore Pro.",
+            )
             return
         cur = int(self._cfg.data.get(cfg_key, 0xFFF59E0B)) & 0xFFFFFFFF
         init_c = QColor((cur >> 16) & 0xFF, (cur >> 8) & 0xFF, cur & 0xFF, (cur >> 24) & 0xFF if with_alpha else 255)
@@ -3739,17 +4382,77 @@ class WardrobeView(QWidget):
     def _on_pro_cosmetic_edited(self) -> None:
         if getattr(self, "_pro_ui_loading", False):
             return
-        if not self._is_pro():
-            self._reload_pro_cosmetics_ui()
-            self.toast_requested.emit("In-Game Cosmetics Studio requires LowCore PRO — Zero-Lag Replay & Static Capes remain Free!")
+        is_pro = self._is_pro()
+        is_xmas_unlocked = self._is_christmas_hat_unlocked()
+        chosen_cos = str(self.pro_cos3d_cb.currentData() or self.pro_cos3d_cb.currentText() or "None")
+        chosen_fx = str(self.pro_pop_fx_cb.currentData() or self.pro_pop_fx_cb.currentText() or "None")
+        if not is_pro:
+            if chosen_cos == "Santa Hat" and not is_xmas_unlocked:
+                self._reload_pro_cosmetics_ui()
+                if self._is_santa_hat_offer_active():
+                    self.christmas_promo_requested.emit()
+                return
+            tried_pro_control = (
+                bool(self.chk_pro_elytra.isChecked())
+                or chosen_fx != "None"
+                or bool(self.chk_pro_hit_col.isChecked())
+                or bool(self.chk_pro_glint.isChecked())
+                or bool(self.chk_pro_glint_chroma.isChecked())
+                or (chosen_cos not in ("None", "Santa Hat"))
+            )
+            if tried_pro_control:
+                self._reload_pro_cosmetics_ui()
+                self.pro_feature_requested.emit(
+                    "In-Game Cosmetics Studio",
+                    (
+                        "Animated Elytra Sync, 3D Halo/Crown/Wings, Kill & Totem Pop FX, Hit Tint, and Chroma Glint require LowCore Pro (your 3D Christmas Hat stays unlocked forever)."
+                        if is_xmas_unlocked
+                        else "Animated Elytra Sync, 3D Cosmetics, Kill & Totem Pop FX, Hit Tint, and Chroma Glint require LowCore Pro."
+                    ),
+                )
+                return
+            self._cfg.data["pro_cosmetic_3d"] = chosen_cos if is_xmas_unlocked else "None"
+            self._save_cfg()
+            c_col = int(self._cfg.data.get("pro_cosmetic_color", 0xFFF59E0B)) & 0xFFFFFFFF
+            eff_cos = self._cfg.data["pro_cosmetic_3d"]
+            self.stage.set_pro_cosmetics_preview(eff_cos, c_col, False)
+            self.cosmetics_changed.emit(eff_cos, c_col, False)
+            self._refresh_xmas_hat_card_ui(False, is_xmas_unlocked, eff_cos)
+            inst = self._get_instance()
+            inst_path = inst.get("path", "") if isinstance(inst, dict) else ""
+            acc = self._get_account()
+            cfg_data = getattr(self._cfg, "data", None)
+            synced_paths = set()
+            try:
+                from core.game_launcher import sync_cosmetics_to_instance
+                if inst_path and os.path.isdir(inst_path):
+                    norm_p = os.path.abspath(inst_path)
+                    synced_paths.add(norm_p)
+                    sync_cosmetics_to_instance(inst_path, account=acc, cfg_data=cfg_data, is_premium=False)
+                from core.instance_manager import InstanceManager
+                gdir = str((cfg_data or {}).get("game_dir") or os.path.join(os.path.expanduser("~"), ".lowcoreclient"))
+                for other in InstanceManager(gdir).list_instances():
+                    op = other.get("path", "") if isinstance(other, dict) else ""
+                    if op and os.path.isdir(op):
+                        nop = os.path.abspath(op)
+                        if nop not in synced_paths:
+                            synced_paths.add(nop)
+                            sync_cosmetics_to_instance(op, account=acc, cfg_data=cfg_data, is_premium=False)
+            except Exception:
+                pass
+            self.status_lbl.setText(
+                "3D Santa Hat synced to Minecraft!" if eff_cos == "Santa Hat" else "3D accessory cleared."
+            )
             return
+
         self._cfg.data["pro_elytra_sync"] = bool(self.chk_pro_elytra.isChecked())
-        self._cfg.data["pro_cosmetic_3d"] = str(self.pro_cos3d_cb.currentText() or "None")
-        self._cfg.data["pro_pop_effect"] = str(self.pro_pop_fx_cb.currentText() or "None")
+        self._cfg.data["pro_cosmetic_3d"] = chosen_cos
+        self._cfg.data["pro_pop_effect"] = chosen_fx
         self._cfg.data["pro_hit_color_enabled"] = bool(self.chk_pro_hit_col.isChecked())
         self._cfg.data["pro_glint_enabled"] = bool(self.chk_pro_glint.isChecked())
         self._cfg.data["pro_glint_chroma"] = bool(self.chk_pro_glint_chroma.isChecked())
         self._save_cfg()
+        self._refresh_xmas_hat_card_ui(True, is_xmas_unlocked, chosen_cos)
 
         c_col = int(self._cfg.data.get("pro_cosmetic_color", 0xFFF59E0B)) & 0xFFFFFFFF
         self.stage.set_pro_cosmetics_preview(
@@ -3888,6 +4591,7 @@ class WardrobeView(QWidget):
     def refresh_profile(self, force: bool = False) -> None:
         self._sync_account_mode_labels()
         self._reload_pro_cosmetics_ui()
+        self._reload_presets_gallery()
         acc = self._get_account()
         if not acc:
             self._profile_seq += 1
@@ -4013,18 +4717,7 @@ class WardrobeView(QWidget):
                 }
             self._cfg.data["offline_skin_path"] = per_acct_fp if os.path.isfile(per_acct_fp) else dst
             self._save_cfg()
-        try:
-            inst = self._get_instance()
-            inst_path = inst.get("path", "") if isinstance(inst, dict) else ""
-            if inst_path and os.path.isdir(inst_path):
-                from core.game_launcher import sync_cosmetics_to_instance
-                sync_cosmetics_to_instance(
-                    inst_path,
-                    account=acc,
-                    cfg_data=getattr(self._cfg, "data", None),
-                )
-        except Exception:
-            pass
+        self._sync_cosmetics_everywhere(account=acc)
         try:
             from core.avatar_service import AvatarService
             AvatarService.invalidate_avatar(acc or {})
@@ -4071,18 +4764,7 @@ class WardrobeView(QWidget):
                     "capes": self._official_capes,
                 },
             )
-            try:
-                inst = self._get_instance()
-                inst_path = inst.get("path", "") if isinstance(inst, dict) else ""
-                if inst_path and os.path.isdir(inst_path):
-                    from core.game_launcher import sync_cosmetics_to_instance
-                    sync_cosmetics_to_instance(
-                        inst_path,
-                        account=acc,
-                        cfg_data=getattr(self._cfg, "data", None),
-                    )
-            except Exception:
-                pass
+            self._sync_cosmetics_everywhere(account=acc)
         try:
             from core.avatar_service import AvatarService
             if acc:
@@ -4236,7 +4918,6 @@ class WardrobeView(QWidget):
         t = self._theme
         presets = ensure_default_cape_presets()
         capes_dir = os.path.join(_wardrobe_dir(), "capes")
-        is_pro = self._is_pro()
         if os.path.isdir(capes_dir):
             for fn in sorted(os.listdir(capes_dir)):
                 low = fn.lower()
@@ -4245,7 +4926,7 @@ class WardrobeView(QWidget):
                         "id": fn,
                         "label": os.path.splitext(fn)[0].replace("custom_", "Custom "),
                         "path": os.path.join(capes_dir, fn),
-                        "accent": "#F59E0B" if low.endswith(".gif") else self._accent,
+                        "accent": self._accent,
                         "is_gif": low.endswith(".gif"),
                     })
 
@@ -4253,7 +4934,6 @@ class WardrobeView(QWidget):
         for idx, pr in enumerate(presets):
             card = QFrame()
             is_gif = bool(pr.get("is_gif", False))
-            locked_gif = is_gif and not is_pro
             is_sel = (os.path.abspath(pr["path"]) == os.path.abspath(active_custom)) if active_custom else False
             card.setObjectName("capeRowActive" if is_sel else "capeRow")
             cl = QHBoxLayout(card)
@@ -4272,28 +4952,24 @@ class WardrobeView(QWidget):
             nl = QLabel(pr["label"])
             nl.setFont(_wfont(9, 700))
             nl.setStyleSheet(f"color: {t['text']}; border: none; background: transparent;")
-            sub_txt = "Active (In-Game)" if is_sel else ("Requires LowCore PRO (GIF)" if locked_gif else ("Animated GIF · PRO" if is_gif else "Static Cape · Free"))
+            sub_txt = "Active (In-Game)" if is_sel else ("Animated GIF · Free" if is_gif else "Static Cape · Free")
             sl = QLabel(sub_txt)
             sl.setFont(_wfont(8, 500))
-            sl.setStyleSheet(f"color: {'#F59E0B' if locked_gif else (pr['accent'] if is_sel else t['text_sub'])}; border: none; background: transparent;")
+            sl.setStyleSheet(f"color: {pr['accent'] if is_sel else t['text_sub']}; border: none; background: transparent;")
             col.addWidget(nl)
             col.addWidget(sl)
             cl.addLayout(col, 1)
 
-            btn = AnimatedEquipButton(is_equipped=is_sel, theme=t, accent_override=pr["accent"])
-            if locked_gif:
-                btn.setText("PRO Only")
-                btn.clicked.connect(lambda _c=False: self.toast_requested.emit("Animated .GIF capes require LowCore PRO — static .PNG capes are free!"))
-            elif not is_sel:
+            btn = AnimatedEquipButton(is_equipped=is_sel, theme=t, accent_override=pr["accent"], locked=False)
+            if not is_sel:
                 btn.clicked.connect(lambda _c=False, path=pr["path"], name=pr["label"]: self._equip_custom_cape(path, name))
             cl.addWidget(btn)
             self.preset_capes_grid.addWidget(card, idx // 2, idx % 2)
         self.preset_capes_host.setVisible(bool(presets))
 
     def _upload_custom_cape(self) -> None:
-        is_pro = self._is_pro()
         filt = "Cape Images (*.png *.jpg *.jpeg *.gif)"
-        fp, _ = QFileDialog.getOpenFileName(self, "Choose Custom Cape (.PNG / .JPG)", "", filt)
+        fp, _ = QFileDialog.getOpenFileName(self, "Choose Custom Cape (.PNG / .JPG / .GIF)", "", filt)
         if not fp:
             return
         try:
@@ -4305,10 +4981,6 @@ class WardrobeView(QWidget):
 
         ext = os.path.splitext(fp)[1].lower()
         is_gif = (ext == ".gif") or head.startswith((b"GIF87a", b"GIF89a"))
-        if is_gif and not is_pro:
-            self.status_lbl.setText("Animated .GIF capes require LowCore PRO — upload a static .PNG or .JPG cape!")
-            self.toast_requested.emit("Animated .GIF capes require LowCore PRO — static .PNG/.JPG capes are free!")
-            return
 
         img = QImage(fp)
         if img.isNull() or img.width() <= 0 or img.height() <= 0:
@@ -4331,10 +5003,6 @@ class WardrobeView(QWidget):
         if not os.path.isfile(cape_path):
             return
         is_gif = cape_path.lower().endswith(".gif")
-        if is_gif and not self._is_pro():
-            self.status_lbl.setText("Animated .GIF capes require LowCore PRO — static .PNG/.JPG capes are free!")
-            self.toast_requested.emit("Animated .GIF capes require LowCore PRO!")
-            return
         if not self.stage.set_cape_file(cape_path):
             return
         self._set_facing(True)
@@ -4356,18 +5024,7 @@ class WardrobeView(QWidget):
         self._cfg.data["custom_cape_enabled"] = True
         self._save_cfg()
 
-        inst = self._get_instance()
-        inst_path = inst.get("path", "") if isinstance(inst, dict) else ""
-        if inst_path and os.path.isdir(inst_path):
-            try:
-                from core.game_launcher import sync_cosmetics_to_instance
-                sync_cosmetics_to_instance(
-                    inst_path,
-                    account=self._get_account(),
-                    cfg_data=getattr(self._cfg, "data", None),
-                )
-            except Exception:
-                pass
+        self._sync_cosmetics_everywhere()
 
         self._reload_cape_presets()
         self._emit_character_visuals()
@@ -4408,25 +5065,7 @@ class WardrobeView(QWidget):
         official_img = self._get_active_official_cape_image()
         self.stage.set_cape_image(official_img)
         self._emit_character_visuals()
-        inst = self._get_instance()
-        inst_path = inst.get("path", "") if isinstance(inst, dict) else ""
-        if inst_path and os.path.isdir(inst_path):
-            for cname in ("lowcore_cape.png", "lowcore_cape.gif"):
-                cp = os.path.join(inst_path, "config", cname)
-                if os.path.isfile(cp):
-                    try:
-                        os.remove(cp)
-                    except Exception:
-                        pass
-            try:
-                from core.game_launcher import sync_cosmetics_to_instance
-                sync_cosmetics_to_instance(
-                    inst_path,
-                    account=self._get_account(),
-                    cfg_data=getattr(self._cfg, "data", None),
-                )
-            except Exception:
-                pass
+        self._sync_cosmetics_everywhere(clear_cape_files=True)
         self._reload_cape_presets()
         if official_img is not None:
             self.status_lbl.setText("Custom cape removed — restored your official Mojang cape.")
@@ -4439,11 +5078,323 @@ class WardrobeView(QWidget):
         if not self._cfg.data.get("custom_cape_enabled", False):
             return
         cp = str(self._cfg.data.get("custom_cape_path") or "")
-        if cp and cp.lower().endswith(".gif") and not self._is_pro():
-            return
         if cp and os.path.isfile(cp):
             if self.stage.set_cape_file(cp):
                 self._emit_character_visuals()
+
+    # ------------------------------------------------------------------ Saved Wardrobe Presets (Shared with In-Game)
+
+    def _active_custom_cape_file(self) -> str:
+        if self._cfg.data.get("custom_cape_enabled", False):
+            cp = str(self._cfg.data.get("custom_cape_path") or "")
+            if cp and os.path.isfile(cp):
+                return cp
+        wdir = _wardrobe_dir()
+        for nm in ("custom_cape.gif", "custom_cape.png"):
+            cand = os.path.join(wdir, nm)
+            if os.path.isfile(cand):
+                return cand
+        return ""
+
+    def _save_current_preset(self, include_skin: bool = True, include_cape: bool = True) -> None:
+        skin_bytes = self._staged_skin_bytes if include_skin else b""
+        if include_skin and not skin_bytes:
+            cached = _load_disk_wardrobe_cache(self._get_account())
+            if cached and cached.get("skin_bytes"):
+                skin_bytes = bytes(cached["skin_bytes"])
+        cape_src = self._active_custom_cape_file() if include_cape else ""
+
+        if not skin_bytes and not cape_src:
+            self.status_lbl.setText("Load a skin or custom cape first before saving a preset.")
+            self.toast_requested.emit("Equip a skin or custom cape first!")
+            return
+
+        default_name = (
+            "My Look" if (skin_bytes and cape_src) else ("My Skin" if skin_bytes else "My Cape")
+        )
+        dlg = _PresetNameDialog(
+            title="Save Wardrobe Preset",
+            prompt="Give this preset a name. It is stored in your Launcher Wardrobe and synced with Minecraft.",
+            default_name=default_name,
+            theme=self._theme,
+            confirm_label="Save Preset",
+            parent=self,
+        )
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        name = dlg.preset_name(default_name)
+        now_sec = int(time.time())
+        pid = f"preset_{now_sec}_{uuid.uuid4().hex[:6]}"
+        pdir = _wardrobe_presets_dir()
+
+        saved_skin_file = ""
+        if skin_bytes:
+            saved_skin_file = f"{pid}_skin.png"
+            try:
+                with open(os.path.join(pdir, saved_skin_file), "wb") as f:
+                    f.write(skin_bytes)
+            except OSError as exc:
+                self.status_lbl.setText(f"Could not save preset skin: {exc}")
+                return
+
+        saved_cape_file = ""
+        if cape_src and os.path.isfile(cape_src):
+            ext = ".gif" if cape_src.lower().endswith(".gif") else ".png"
+            saved_cape_file = f"{pid}_cape{ext}"
+            try:
+                shutil.copy2(cape_src, os.path.join(pdir, saved_cape_file))
+            except OSError as exc:
+                self.status_lbl.setText(f"Could not save preset cape: {exc}")
+                return
+
+        presets = _load_wardrobe_presets()
+        presets.append({
+            "id": pid,
+            "name": name,
+            "skin_file": saved_skin_file,
+            "variant": "slim" if self._variant == "slim" else "classic",
+            "cape_file": saved_cape_file,
+            "cape_enabled": bool(saved_cape_file),
+            "cape_fit": int(self._cfg.data.get("custom_cape_fit", 0) or 0),
+            "cape_mirrored": bool(self._cfg.data.get("custom_cape_mirrored", False)),
+            "elytra_sync": bool(self._cfg.data.get("pro_elytra_sync", True)),
+            "created_at": now_sec,
+            "source": "launcher",
+        })
+        try:
+            _save_wardrobe_presets(presets)
+        except OSError as exc:
+            self.status_lbl.setText(f"Could not write presets.json: {exc}")
+            return
+
+        self._reload_presets_gallery()
+        self.status_lbl.setText(f"Saved preset '{name}' to Wardrobe!")
+        self.toast_requested.emit(f"Saved preset '{name}'!")
+
+    def _reload_presets_gallery(self) -> None:
+        if not hasattr(self, "presets_grid") or self.presets_grid is None:
+            return
+        self.presets_host.setUpdatesEnabled(False)
+        try:
+            while self.presets_grid.count():
+                it = self.presets_grid.takeAt(0)
+                if it.widget():
+                    it.widget().deleteLater()
+
+            t = self._theme
+            pdir = _wardrobe_presets_dir()
+            presets = list(reversed(_load_wardrobe_presets()))
+
+            if not presets:
+                empty = QLabel("No saved presets yet. Click 'Save Preset...' on a skin or cape (or in-game) to build your collection.")
+                empty.setWordWrap(True)
+                empty.setStyleSheet(f"color: {t['text_sub']}; padding: 14px 4px; background: transparent;")
+                self.presets_grid.addWidget(empty)
+                return
+
+            for entry in presets:
+                pid = str(entry.get("id") or "")
+                pname = _sanitize_preset_name(str(entry.get("name") or "Preset"), "Preset")
+                skin_fn = str(entry.get("skin_file") or "")
+                cape_fn = str(entry.get("cape_file") or "")
+                variant = "slim" if str(entry.get("variant") or "classic").lower() == "slim" else "classic"
+                ely_sync = bool(entry.get("elytra_sync", True))
+                skin_fp = os.path.join(pdir, skin_fn) if skin_fn else ""
+                cape_fp = os.path.join(pdir, cape_fn) if cape_fn else ""
+                has_skin = bool(skin_fp and os.path.isfile(skin_fp))
+                has_cape = bool(cape_fp and os.path.isfile(cape_fp))
+
+                row = QFrame()
+                row.setObjectName("subCard")
+                rl = QHBoxLayout(row)
+                rl.setContentsMargins(10, 8, 10, 8)
+                rl.setSpacing(10)
+
+                if has_skin:
+                    head = QLabel()
+                    head.setFixedSize(36, 36)
+                    simg = QImage(skin_fp)
+                    if not simg.isNull():
+                        head.setPixmap(render_skin_head_icon(simg, 36))
+                    rl.addWidget(head)
+
+                if has_cape:
+                    cthumb = QLabel()
+                    cthumb.setFixedSize(24, 38)
+                    ctex = _extract_cape_rect(QImage(cape_fp))
+                    if not ctex.isNull():
+                        cthumb.setPixmap(
+                            QPixmap.fromImage(
+                                ctex.scaled(24, 38, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation)
+                            )
+                        )
+                    rl.addWidget(cthumb)
+
+                parts: List[str] = []
+                if has_skin:
+                    parts.append("Slim Skin" if variant == "slim" else "Classic Skin")
+                if has_cape:
+                    parts.append("GIF Cape" if cape_fn.lower().endswith(".gif") else "Cape")
+                    if ely_sync:
+                        parts.append("Elytra Sync")
+                if entry.get("source") == "in_game":
+                    parts.append("Saved In-Game")
+                if not parts:
+                    parts.append("Missing files")
+
+                col = QVBoxLayout()
+                col.setSpacing(2)
+                nl = QLabel(pname)
+                nl.setFont(_wfont(9, 800))
+                nl.setStyleSheet(f"color: {t['text']}; border: none; background: transparent;")
+                sl = QLabel(" · ".join(parts))
+                sl.setFont(_wfont(8, 500))
+                sl.setStyleSheet(f"color: {t['text_sub']}; border: none; background: transparent;")
+                col.addWidget(nl)
+                col.addWidget(sl)
+                rl.addLayout(col, 1)
+
+                btn_rename = QPushButton("Rename")
+                btn_rename.setObjectName("secondaryBtn")
+                btn_rename.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn_rename.clicked.connect(lambda _c=False, _id=pid, _n=pname: self._rename_wardrobe_preset(_id, _n))
+                rl.addWidget(btn_rename)
+
+                btn_equip = QPushButton("Equip")
+                btn_equip.setObjectName("accentBtn")
+                btn_equip.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn_equip.setEnabled(has_skin or has_cape)
+                btn_equip.clicked.connect(lambda _c=False, _e=dict(entry): self._equip_wardrobe_preset(_e))
+                rl.addWidget(btn_equip)
+
+                btn_del = QPushButton("Delete")
+                btn_del.setObjectName("secondaryBtn")
+                btn_del.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn_del.clicked.connect(lambda _c=False, _id=pid, _n=pname: self._delete_wardrobe_preset(_id, _n))
+                rl.addWidget(btn_del)
+
+                self.presets_grid.addWidget(row)
+        finally:
+            self.presets_host.setUpdatesEnabled(True)
+
+    def _rename_wardrobe_preset(self, preset_id: str, current_name: str) -> None:
+        dlg = _PresetNameDialog(
+            title="Rename Preset",
+            prompt="Choose a new name for this Wardrobe preset.",
+            default_name=current_name,
+            theme=self._theme,
+            confirm_label="Rename",
+            parent=self,
+        )
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        new_name = dlg.preset_name(current_name)
+        presets = _load_wardrobe_presets()
+        updated = False
+        for item in presets:
+            if str(item.get("id") or "") == preset_id:
+                item["name"] = new_name
+                updated = True
+                break
+        if not updated:
+            return
+        try:
+            _save_wardrobe_presets(presets)
+            self._reload_presets_gallery()
+            self.status_lbl.setText(f"Renamed preset to '{new_name}'.")
+            self.toast_requested.emit(f"Renamed preset to '{new_name}'")
+        except OSError as exc:
+            self.status_lbl.setText(f"Could not rename preset: {exc}")
+
+    def _equip_wardrobe_preset(self, entry: Dict[str, Any]) -> None:
+        pdir = _wardrobe_presets_dir()
+        pname = _sanitize_preset_name(str(entry.get("name") or "Preset"), "Preset")
+        variant = "slim" if str(entry.get("variant") or "classic").lower() == "slim" else "classic"
+        skin_fn = str(entry.get("skin_file") or "")
+        cape_fn = str(entry.get("cape_file") or "")
+        skin_fp = os.path.join(pdir, skin_fn) if skin_fn else ""
+        cape_fp = os.path.join(pdir, cape_fn) if cape_fn else ""
+
+        equipped_parts: List[str] = []
+
+        if "elytra_sync" in entry and isinstance(getattr(self._cfg, "data", None), dict):
+            ely_val = bool(entry.get("elytra_sync", True))
+            self._cfg.data["pro_elytra_sync"] = ely_val
+            if hasattr(self, "chk_pro_elytra"):
+                self.chk_pro_elytra.blockSignals(True)
+                self.chk_pro_elytra.setChecked(ely_val)
+                self.chk_pro_elytra.blockSignals(False)
+            self._save_cfg()
+
+        if cape_fp and os.path.isfile(cape_fp):
+            ext = ".gif" if cape_fn.lower().endswith(".gif") else ".png"
+            capes_dir = os.path.join(_wardrobe_dir(), "capes")
+            os.makedirs(capes_dir, exist_ok=True)
+            for old_nm in ("equipped_preset.png", "equipped_preset.gif"):
+                old_fp = os.path.join(capes_dir, old_nm)
+                if os.path.isfile(old_fp):
+                    try:
+                        os.remove(old_fp)
+                    except OSError:
+                        pass
+            dst_cape = os.path.join(capes_dir, f"equipped_preset{ext}")
+            try:
+                shutil.copy2(cape_fp, dst_cape)
+                self._equip_custom_cape(dst_cape, pname)
+                equipped_parts.append("cape")
+            except OSError as exc:
+                self.status_lbl.setText(f"Could not equip preset cape: {exc}")
+
+        if skin_fp and os.path.isfile(skin_fp):
+            try:
+                with open(skin_fp, "rb") as f:
+                    raw = f.read()
+                img = QImage.fromData(raw)
+                if _is_valid_mc_skin_image(img):
+                    self._set_variant(variant)
+                    self._staged_skin_bytes = raw
+                    self.stage.set_skin_image(img, variant)
+                    self._emit_character_visuals()
+                    self._apply_staged_skin()
+                    equipped_parts.append("skin")
+            except Exception as exc:
+                self.status_lbl.setText(f"Could not equip preset skin: {exc}")
+
+        if equipped_parts:
+            self.status_lbl.setText(f"Equipped preset '{pname}' ({' + '.join(equipped_parts)})!")
+            self.toast_requested.emit(f"Equipped preset '{pname}'!")
+        else:
+            self.status_lbl.setText(f"Preset '{pname}' has no valid skin or cape files on disk.")
+
+    def _delete_wardrobe_preset(self, preset_id: str, name: str) -> None:
+        pdir = _wardrobe_presets_dir()
+        presets = _load_wardrobe_presets()
+        keep: List[Dict[str, Any]] = []
+        removed: Optional[Dict[str, Any]] = None
+        for item in presets:
+            if str(item.get("id") or "") == preset_id and removed is None:
+                removed = item
+            else:
+                keep.append(item)
+        if removed is None:
+            return
+        try:
+            _save_wardrobe_presets(keep)
+            for key in ("skin_file", "cape_file"):
+                fn = str(removed.get(key) or "")
+                if fn:
+                    fp = os.path.join(pdir, fn)
+                    if os.path.isfile(fp):
+                        try:
+                            os.remove(fp)
+                        except OSError:
+                            pass
+            self._reload_presets_gallery()
+            self.status_lbl.setText(f"Deleted preset '{name}'.")
+            self.toast_requested.emit(f"Deleted preset '{name}'")
+        except OSError as exc:
+            self.status_lbl.setText(f"Could not delete preset: {exc}")
 
     def _preview_official_cape_bytes(self, cid: str, alias: str) -> None:
         raw = self._official_cape_textures.get(cid)
@@ -4540,11 +5491,52 @@ class WardrobeView(QWidget):
             b.set_loading(False)
         self.status_lbl.setText(err)
 
+    def _sync_cosmetics_everywhere(self, account: Optional[Dict[str, Any]] = None, clear_cape_files: bool = False) -> None:
+        acc = account if account is not None else self._get_account()
+        cfg_data = getattr(self._cfg, "data", None)
+        is_pro = self._is_pro()
+        synced_paths = set()
+        targets = []
+        inst = self._get_instance()
+        inst_path = inst.get("path", "") if isinstance(inst, dict) else ""
+        if inst_path and os.path.isdir(inst_path):
+            np = os.path.abspath(inst_path)
+            synced_paths.add(np)
+            targets.append(inst_path)
+        try:
+            from core.instance_manager import InstanceManager
+            gdir = str((cfg_data or {}).get("game_dir") or os.path.join(os.path.expanduser("~"), ".lowcoreclient"))
+            for other in InstanceManager(gdir).list_instances():
+                op = other.get("path", "") if isinstance(other, dict) else ""
+                if op and os.path.isdir(op):
+                    nop = os.path.abspath(op)
+                    if nop not in synced_paths:
+                        synced_paths.add(nop)
+                        targets.append(op)
+        except Exception:
+            pass
+        try:
+            from core.game_launcher import sync_cosmetics_to_instance
+            for ip in targets:
+                if clear_cape_files:
+                    for cname in ("lowcore_cape.png", "lowcore_cape.gif"):
+                        cp = os.path.join(ip, "config", cname)
+                        if os.path.isfile(cp):
+                            try:
+                                os.remove(cp)
+                            except OSError:
+                                pass
+                sync_cosmetics_to_instance(ip, account=acc, cfg_data=cfg_data, is_premium=is_pro)
+        except Exception:
+            pass
+
     def _on_official_cape_done(self, msg: str, refreshed: Any) -> None:
         if isinstance(refreshed, dict):
             self.account_refreshed.emit(refreshed)
         self._cfg.data["custom_cape_path"] = ""
+        self._cfg.data["custom_cape_enabled"] = False
         self._save_cfg()
+        self._sync_cosmetics_everywhere(clear_cape_files=True)
         self.status_lbl.setText(msg)
         self.toast_requested.emit(msg)
         self.refresh_profile(force=True)

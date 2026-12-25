@@ -17,7 +17,7 @@ import os
 import re
 from typing import Any, Callable, Dict, List, Optional
 
-from PyQt6.QtCore import QEasingCurve, QRectF, QRegularExpression, QSize, Qt, QTimer, QVariantAnimation, pyqtSignal
+from PyQt6.QtCore import QEasingCurve, QEvent, QRectF, QRegularExpression, QSize, Qt, QTimer, QVariantAnimation, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap, QRegularExpressionValidator
 from PyQt6.QtWidgets import (
     QApplication,
@@ -174,6 +174,7 @@ class _ClassicSettingsTabBtn(QPushButton):
         self._active = False
         self._theme = _merge_theme(None)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setFixedHeight(38)
         self.setFont(_sfont(9, 700))
         self.setIconSize(QSize(16, 16))
@@ -188,13 +189,15 @@ class _ClassicSettingsTabBtn(QPushButton):
         if active:
             self.setStyleSheet(
                 f"QPushButton {{ background: transparent; color: {t['text']}; "
-                f"border: none; border-radius: 10px; padding: 0 15px; font-weight: 800; }}"
+                f"border: none; outline: none; border-radius: 10px; padding: 0 15px; font-weight: 800; }}"
+                f"QPushButton:focus {{ border: none; outline: none; }}"
             )
         else:
             self.setStyleSheet(
                 f"QPushButton {{ background: transparent; color: {t['text_sub']}; "
-                f"border: none; border-radius: 10px; padding: 0 15px; font-weight: 600; }}"
+                f"border: none; outline: none; border-radius: 10px; padding: 0 15px; font-weight: 600; }}"
                 f"QPushButton:hover {{ background: {_rgba(t['text'], 0.05)}; color: {t['text']}; }}"
+                f"QPushButton:focus {{ border: none; outline: none; }}"
             )
         self.update()
 
@@ -320,6 +323,7 @@ class BuiltInSettingsView(QWidget):
     theme_preview_requested = pyqtSignal(str)
     language_preview_requested = pyqtSignal(str)
     open_premium_requested = pyqtSignal()
+    pro_feature_requested = pyqtSignal(str, str)
     check_updates_requested = pyqtSignal()
     apply_update_requested = pyqtSignal()
     review_tos_requested = pyqtSignal()
@@ -519,8 +523,9 @@ class BuiltInSettingsView(QWidget):
         ):
             _tg.toggled.connect(self._on_rpc_option_changed)
         self.rpc_custom_in.textChanged.connect(lambda _s="": self._on_rpc_option_changed())
-        self.chk_spotify_bar.toggled.connect(lambda _c=False: self._mark_dirty())
+        self.chk_spotify_bar.toggled.connect(self._on_spotify_bar_toggled)
         self.chk_auto_console.toggled.connect(lambda _c=False: self._mark_dirty())
+        self.chk_boost_pass.toggled.connect(self._on_boost_pass_toggled)
 
         self.chk_proxy.toggled.connect(lambda _c=False: self._mark_dirty())
         self.proxy_type.currentIndexChanged.connect(lambda _i=0: self._mark_dirty())
@@ -530,10 +535,31 @@ class BuiltInSettingsView(QWidget):
     def _on_theme_picked(self, _idx: int = 0) -> None:
         if self._syncing:
             return
+        picked = str(self.theme_cb.currentData() or "")
+        if not picked:
+            return
+        is_pro = self._is_premium_user()
+        unlocked = self.cfg.get("unlocked_themes", []) or []
+        if ThemeManager.is_premium(picked) and not is_pro and picked not in unlocked:
+            fallback = getattr(self, "_last_allowed_theme", None) or getattr(self, "_saved_theme_name", None) or "Dark Mode"
+            was_sync = self._syncing
+            self._syncing = True
+            try:
+                fi = self.theme_cb.findData(fallback)
+                if fi < 0:
+                    fi = self.theme_cb.findData("Dark Mode")
+                if fi >= 0:
+                    self.theme_cb.setCurrentIndex(fi)
+            finally:
+                self._syncing = was_sync
+            self.pro_feature_requested.emit(
+                f"Theme: {picked}",
+                "Exclusive PRO & RGB Aurora themes require LowCore Pro.",
+            )
+            return
+        self._last_allowed_theme = picked
         self._mark_dirty()
-        picked = self.theme_cb.currentText()
-        if picked:
-            self.theme_preview_requested.emit(picked)
+        self.theme_preview_requested.emit(picked)
 
     def _mark_dirty(self) -> None:
         if self._syncing:
@@ -578,11 +604,14 @@ class BuiltInSettingsView(QWidget):
         self._lbl_color_theme = self._field_lbl("Color Theme")
         cl.addWidget(self._lbl_color_theme)
         self.theme_cb = self._make_dropdown()
-        for name in ThemeManager.THEMES.keys():
-            if name == "LowCore Obsidian":
-                continue
-            self.theme_cb.addItem(name, name)
         cl.addWidget(self.theme_cb)
+        self._lbl_theme_seasonal = QLabel("")
+        self._lbl_theme_seasonal.setFont(_sfont(8, 600))
+        self._lbl_theme_seasonal.setWordWrap(True)
+        self._lbl_theme_seasonal.setStyleSheet("background: transparent;")
+        self._lbl_theme_seasonal.hide()
+        cl.addWidget(self._lbl_theme_seasonal)
+        self._populate_theme_options()
 
         self._lbl_mem_release = self._field_lbl("Memory Release on Game Launch")
         cl.addWidget(self._lbl_mem_release)
@@ -603,6 +632,10 @@ class BuiltInSettingsView(QWidget):
             "Auto-redirect to Console tab when game assets finish loading", 9, 600
         )
         cl.addWidget(self.chk_auto_console)
+        self.chk_boost_pass = self._make_toggle(
+            "Show Boost Pass on Launch", 9, 600
+        )
+        cl.addWidget(self.chk_boost_pass)
 
         self._lbl_language = self._field_lbl("Language")
         cl.addWidget(self._lbl_language)
@@ -626,6 +659,7 @@ class BuiltInSettingsView(QWidget):
         cl.addLayout(dir_row)
 
         lay.addWidget(self._gen_card)
+
         lay.addStretch(1)
         return w
 
@@ -1101,6 +1135,7 @@ class BuiltInSettingsView(QWidget):
         self.rpc_custom_in.setPlaceholderText("e.g. Grinding BedWars on LowCore Client...")
         self.rpc_custom_in.setMaxLength(120)
         self.rpc_custom_in.setFixedHeight(38)
+        self.rpc_custom_in.installEventFilter(self)
         spl.addWidget(self.rpc_custom_in)
 
         spl.addSpacing(4)
@@ -1114,11 +1149,44 @@ class BuiltInSettingsView(QWidget):
         lay.addStretch(1)
         return w
 
-    def _is_premium_user(self) -> bool:
+    def eventFilter(self, watched: Any, event: Any) -> bool:
         try:
-            return bool(LicenseManager(self.cfg).is_unlocked()) if LicenseManager else False
+            if (
+                watched is getattr(self, "rpc_custom_in", None)
+                and event.type() == QEvent.Type.MouseButtonPress
+                and not self._is_premium_user()
+            ):
+                self.pro_feature_requested.emit(
+                    "Custom Discord Status & Spotify RPC",
+                    "Personalize your Discord Rich Presence status and enable live Spotify vinyl/RPC integration with LowCore Pro.",
+                )
+                return True
         except Exception:
-            return False
+            pass
+        return super().eventFilter(watched, event)
+
+    def _on_spotify_bar_toggled(self, checked: bool = False) -> None:
+        if self._syncing:
+            return
+        if not self._is_premium_user():
+            was_sync = self._syncing
+            self._syncing = True
+            try:
+                self.chk_spotify_bar.setChecked(bool(self.cfg.get("show_spotify_bar", True)))
+            finally:
+                self._syncing = was_sync
+            self.pro_feature_requested.emit(
+                "Home Spotify Spinning Vinyl Card",
+                "Displaying your live Spotify track vinyl card on the Home screen requires LowCore Pro.",
+            )
+            return
+        self._mark_dirty()
+
+    def _on_boost_pass_toggled(self, checked: bool = False) -> None:
+        if self._syncing:
+            return
+        self.cfg.set("show_launch_boost_pass", bool(checked))
+        self._mark_dirty()
 
     def _on_rpc_master_toggled(self, checked: bool) -> None:
         self._sync_rpc_sub_enabled(checked)
@@ -1126,6 +1194,20 @@ class BuiltInSettingsView(QWidget):
         self._mark_dirty()
 
     def _on_rpc_option_changed(self, _v: Any = None) -> None:
+        if self._syncing:
+            return
+        if not self._is_premium_user() and self.sender() is getattr(self, "chk_rpc_spotify", None):
+            was_sync = self._syncing
+            self._syncing = True
+            try:
+                self.chk_rpc_spotify.setChecked(bool(self.cfg.get("pro_spotify_rpc_enabled", self.cfg.get("pro_spotify_enabled", True))))
+            finally:
+                self._syncing = was_sync
+            self.pro_feature_requested.emit(
+                "Spotify Track in Discord Rich Presence",
+                "Syncing your current Spotify track to Discord Rich Presence requires LowCore Pro.",
+            )
+            return
         self._refresh_rpc_preview()
         self._mark_dirty()
 
@@ -1138,12 +1220,14 @@ class BuiltInSettingsView(QWidget):
         for w in getattr(self, "_rpc_free_sub_widgets", []):
             w.setEnabled(bool(enabled))
         if hasattr(self, "chk_spotify_bar"):
-            self.chk_spotify_bar.setEnabled(is_pro)
-        pro_rpc_eff = bool(is_pro and enabled)
+            self.chk_spotify_bar.setEnabled(True)
+            self.chk_spotify_bar.set_locked(not is_pro)
         if hasattr(self, "chk_rpc_spotify"):
-            self.chk_rpc_spotify.setEnabled(pro_rpc_eff)
+            self.chk_rpc_spotify.setEnabled(bool(enabled) if is_pro else True)
+            self.chk_rpc_spotify.set_locked(not is_pro)
         if hasattr(self, "rpc_custom_in"):
-            self.rpc_custom_in.setEnabled(pro_rpc_eff)
+            self.rpc_custom_in.setEnabled(bool(enabled) if is_pro else True)
+            self.rpc_custom_in.setReadOnly(not is_pro)
 
     def _refresh_rpc_preview(self) -> None:
         if not hasattr(self, "rpc_preview_details"):
@@ -1271,11 +1355,11 @@ class BuiltInSettingsView(QWidget):
         self.upd_progress_bar.hide()
         ucl.addWidget(self.upd_progress_bar)
 
-        cl_lbl = QLabel(self._changelog.strip())
-        cl_lbl.setWordWrap(True)
-        cl_lbl.setFont(_sfont(9, 500))
-        cl_lbl.setObjectName("codePillBox")
-        ucl.addWidget(cl_lbl)
+        self.cl_lbl = QLabel(self._changelog.strip())
+        self.cl_lbl.setWordWrap(True)
+        self.cl_lbl.setFont(_sfont(9, 500))
+        self.cl_lbl.setObjectName("codePillBox")
+        ucl.addWidget(self.cl_lbl)
         lay.addWidget(self._upd_card)
 
         self._safe_card, scl = self._make_card(
@@ -1364,6 +1448,7 @@ class BuiltInSettingsView(QWidget):
         self._lbl_mem_release.setText(_st("ui_mem_release", "Memory Release on Game Launch"))
         self._lbl_close_mode.setText(_st("ui_close_behavior", "Close Button (X) Behavior"))
         self.chk_auto_console.setText(_st("ui_auto_console", "Auto-redirect to Console tab when game assets finish loading"))
+        self.chk_boost_pass.setText(_st("ui_boost_pass", "Show Boost Pass on Launch"))
         self._lbl_language.setText(_st("ui_language", "Language"))
         self._lbl_game_dir.setText(_st("ui_game_dir", "Minecraft Game Directory"))
         self._btn_browse_dir.setText(_bt(_st("ui_browse", "Browse...")))
@@ -1514,8 +1599,10 @@ class BuiltInSettingsView(QWidget):
             f"QLabel#cardSub {{ color: {t['text_sub']}; background: transparent; }}"
             f"QLineEdit, QPlainTextEdit, QSpinBox {{ background: {t['input_bg']}; color: {t['text']}; border: 1px solid {t['border']}; border-radius: 9px; padding: 6px 12px; }}"
             f"QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus {{ border-color: {ac}; }}"
-            f"QPushButton {{ background: {t['pill_bg']}; color: {t['text']}; border: 1px solid {t['border']}; border-radius: 9px; padding: 0 15px; font-weight: 700; }}"
+            f"QPushButton {{ background: {t['pill_bg']}; color: {t['text']}; border: 1px solid {t['border']}; border-radius: 9px; padding: 0 15px; font-weight: 700; outline: none; }}"
+            f"QPushButton:focus {{ outline: none; }}"
             f"QPushButton:hover {{ background: {t['pill_hover']}; border-color: {_rgba(ac, 0.45)}; }}"
+            f"QCheckBox {{ outline: none; }}"
             f"QPushButton#ghostBtn {{ background: transparent; color: {t['text_sub']}; border: 1px solid {_rgba(t['text_sub'], 0.22)}; padding: 0 10px; }}"
             f"QPushButton#ghostBtn:hover {{ color: {t['text']}; border-color: {_rgba(ac, 0.50)}; }}"
             f"QPushButton#settingsPrimaryBtn {{ background: {ac}; color: {ink}; border: 1.5px solid {btn_outline}; font-weight: 800; padding: 0 18px; }}"
@@ -1524,6 +1611,8 @@ class BuiltInSettingsView(QWidget):
             f"QPushButton#dangerBtn:hover {{ background: rgba(239,68,68,0.26); color: #FFFFFF; }}"
         )
         self._refresh_lowcore_warn_style(self.chk_disable_lowcore.isChecked() if hasattr(self, "chk_disable_lowcore") else False)
+        if hasattr(self, "_lbl_theme_seasonal"):
+            self._lbl_theme_seasonal.setStyleSheet(f"color: {t['text_sub']}; background: transparent;")
         self.refresh_tos_status()
         self._refresh_language_cards()
         self._refresh_accounts_ui()
@@ -1533,16 +1622,68 @@ class BuiltInSettingsView(QWidget):
         self._theme["accent_text"] = _ink(accent)
         self.set_theme(self._theme)
 
+    def _is_premium_user(self) -> bool:
+        try:
+            if LicenseManager is not None:
+                return bool(LicenseManager(self.cfg).is_unlocked())
+        except Exception:
+            pass
+        return bool(self.cfg.get("premium_unlocked", False))
+
+    def _populate_theme_options(self) -> None:
+        was_sync = self._syncing
+        self._syncing = True
+        try:
+            is_pro = self._is_premium_user()
+            unlocked = self.cfg.get("unlocked_themes", []) or []
+            allowed = set(ThemeManager.get_theme_names(unlocked=unlocked, include_premium=is_pro))
+            all_names = [n for n in ThemeManager.THEMES.keys() if n != "LowCore Obsidian"]
+            ordered = [n for n in all_names if n in allowed] + [n for n in all_names if n not in allowed]
+            cur = self.theme_cb.currentData() or self.theme_cb.currentText()
+            lock_pm = self._icon_fn("lock", "#F59E0B", 15) if callable(self._icon_fn) else None
+            self.theme_cb.clear()
+            for name in ordered:
+                if name in allowed:
+                    self.theme_cb.addItem(name, name)
+                else:
+                    self.theme_cb.addItem(f"{name}  (PRO Locked)", name, icon=lock_pm)
+            if cur and self.theme_cb.findData(cur) >= 0:
+                self.theme_cb.setCurrentIndex(self.theme_cb.findData(cur))
+            if hasattr(self, "_lbl_theme_seasonal"):
+                if ThemeManager.is_christmas_free_window():
+                    self._lbl_theme_seasonal.setText(
+                        "Christmas theme & holiday logo are free for everyone through Jan 2 (PRO users keep Christmas permanently)."
+                    )
+                    self._lbl_theme_seasonal.show()
+                elif is_pro and "Christmas" in allowed:
+                    self._lbl_theme_seasonal.setText(
+                        "Christmas seasonal theme stays permanently unlocked with your LowCore PRO pass."
+                    )
+                    self._lbl_theme_seasonal.show()
+                else:
+                    self._lbl_theme_seasonal.hide()
+        finally:
+            self._syncing = was_sync
+
     # ---- Sync & Save ----
     def sync_from_config(self) -> None:
         self._syncing = True
         try:
+            self._populate_theme_options()
+            is_pro = self._is_premium_user()
+            unlocked = self.cfg.get("unlocked_themes", []) or []
             cur_theme = str(self.cfg.get("theme_name") or self.cfg.get("theme") or "Dark Mode")
-            if cur_theme == "LowCore Obsidian" or self.theme_cb.findText(cur_theme) < 0:
+            if (
+                cur_theme == "LowCore Obsidian"
+                or not ThemeManager.is_theme_allowed(cur_theme, include_premium=is_pro, unlocked=unlocked)
+                or self.theme_cb.findData(cur_theme) < 0
+            ):
                 cur_theme = "Dark Mode"
             self._saved_theme_name = cur_theme
-            if self.theme_cb.findText(cur_theme) >= 0:
-                self.theme_cb.setCurrentText(cur_theme)
+            self._last_allowed_theme = cur_theme
+            ti = self.theme_cb.findData(cur_theme)
+            if ti >= 0:
+                self.theme_cb.setCurrentIndex(ti)
 
             mem_mode = str(self.cfg.get("launcher_behavior", "ask"))
             mi = self.mem_cb.findData(mem_mode)
@@ -1551,6 +1692,7 @@ class BuiltInSettingsView(QWidget):
             ci = self.close_cb.findData(close_mode)
             self.close_cb.setCurrentIndex(ci if ci >= 0 else 0)
             self.chk_auto_console.setChecked(bool(self.cfg.get("auto_open_console_on_launch", True)))
+            self.chk_boost_pass.setChecked(bool(self.cfg.get("show_launch_boost_pass", True)))
 
             lang = str(self.cfg.get("language", "en"))
             self._saved_lang = lang
@@ -1616,15 +1758,21 @@ class BuiltInSettingsView(QWidget):
             self.dir_in.setText(d)
 
     def _save_all(self) -> None:
-        chosen_theme = self.theme_cb.currentText() or "Dark Mode"
+        chosen_theme = str(self.theme_cb.currentData() or "Dark Mode")
+        is_pro = self._is_premium_user()
+        unlocked = self.cfg.get("unlocked_themes", []) or []
+        if ThemeManager.is_premium(chosen_theme) and not is_pro and chosen_theme not in unlocked:
+            chosen_theme = getattr(self, "_last_allowed_theme", None) or "Dark Mode"
         self.cfg.set("theme_name", chosen_theme)
         self.cfg.set("theme", chosen_theme)
+        self.cfg.set("theme_user_selected", True)
         self._saved_theme_name = chosen_theme
         chosen_behavior = self.mem_cb.currentData() or "ask"
         self.cfg.set("launcher_behavior", chosen_behavior)
         self.cfg.set("on_launch_behavior", chosen_behavior)
         self.cfg.set("close_button_behavior", str(self.close_cb.currentData() or "tray"))
         self.cfg.set("auto_open_console_on_launch", self.chk_auto_console.isChecked())
+        self.cfg.set("show_launch_boost_pass", self.chk_boost_pass.isChecked())
         chosen_lang = str(self._selected_lang or self.lang_cb.currentData() or "en")
         self._saved_lang = chosen_lang
         self.cfg.set("language", chosen_lang)
